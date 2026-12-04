@@ -68,5 +68,76 @@ class GameClient:
     def disconnect(self):
         """Close the connection and release resources."""
 
-        # TODO: Implement safe disconnection.
-        raise NotImplementedError("Disconnection pending.")
+        with self.state_lock:
+            client_socket = self.socket
+            receive_thread = self.receive_thread
+
+        if client_socket is None:
+            return
+
+        try:
+            # Inform server before disconnecting
+            self.send({
+                "type": "DISCONNECT"
+            })
+
+        except (OSError, ProtocolError):
+            pass
+
+        finally:
+            self._close_connection(client_socket)
+
+        # Wait briefly for receiving thread to finish
+        if (
+            receive_thread is not None
+            and receive_thread.is_alive()
+            and receive_thread != threading.current_thread()
+        ):
+            receive_thread.join(timeout=2)
+
+    # ==========================================
+    # INTERNAL CONNECTION CLEANUP
+    # ==========================================
+
+    def _close_connection(self, client_socket, error=None):
+        """
+        Safely close a socket and notify the GUI.
+
+        This helper prevents multiple threads from
+        cleaning up the same connection twice.
+        """
+
+        with self.state_lock:
+
+            # Ignore already closed or outdated sockets
+            if self.socket is not client_socket:
+                return
+
+            self.is_connected = False
+            self.socket = None
+
+            try:
+                client_socket.shutdown(socket.SHUT_RDWR)
+
+            except OSError:
+                pass
+
+            finally:
+                client_socket.close()
+
+            # Notify GUI of unexpected errors
+            if error is not None:
+                self.incoming_messages.put({
+                    "type": "LOCAL_ERROR",
+                    "message": error
+                })
+
+            # Notify GUI that connection has ended
+            self.incoming_messages.put({
+                "type": "LOCAL_DISCONNECTED"
+            })
+
+# if __name__ == "__main__":
+#     client = GameClient()
+#     client.connect("127.0.0.1", 5000, "TestPlayer")
+#     print(client.incoming_messages.get(timeout=5))
