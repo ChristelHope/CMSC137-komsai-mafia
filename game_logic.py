@@ -2,7 +2,7 @@
 CMSC 137 - Laboratory Exercise 6
 HELL WEEK: Who Didn't Shower?
 
-Author: To be assigned (Member 2)
+Author: Tambolero
 Module: Server-side Game Logic
 
 Responsible for managing player roles, game phases,
@@ -71,29 +71,10 @@ ROLE_ACTIONS = {
     HYGIENE_INSPECTOR: ACTION_INVESTIGATE,
 }
 
-ROLE_DESCRIPTIONS = {
-    UNSHOWERED: (
-        "You are the Unshowered Student. Secretly infect one student "
-        "each night and avoid being voted out."
-    ),
-    SAFE_GUARD: (
-        "You are the Safe Guard. Each night, protect one student "
-        "(or yourself) from infection."
-    ),
-    HYGIENE_INSPECTOR: (
-        "You are the Hygiene Inspector. Each night, investigate one "
-        "student to learn whether they are the Unshowered Student."
-    ),
-    CIVILIAN: (
-        "You are a Regular Komsai Student. Discuss, investigate, and "
-        "vote out the Unshowered Student."
-    ),
-}
-
 # Reasons for elimination (sent in ELIMINATED messages)
-REASON_INFECTED = "INFECTED"
-REASON_VOTED_OUT = "VOTED_OUT"
-REASON_DISCONNECTED = "DISCONNECTED"
+REASON_INFECTED = "INFECTION"
+REASON_VOTED_OUT = "VOTE"
+REASON_DISCONNECTED = "DISCONNECT"
 
 MAX_USERNAME_LENGTH = 20
 MAX_CHAT_LENGTH = 300
@@ -142,7 +123,7 @@ def _announcement(text, **extra):
 class Player:
     """One registered player."""
 
-    player_id: int
+    player_id: str
     username: str
     role: Optional[str] = None
     alive: bool = True
@@ -200,21 +181,10 @@ class Game:
     def get_player(self, player_id):
         return self.players.get(player_id)
 
-    def find_player(self, reference):
-        """
-        Find a player by id (int) or username (str).
-        Booleans are rejected because bool is a subclass of int.
-        """
-        if isinstance(reference, bool):
+    def find_player(self, player_id):
+        if not isinstance(player_id, str):
             return None
-        if isinstance(reference, int):
-            return self.players.get(reference)
-        if isinstance(reference, str):
-            wanted = reference.strip().lower()
-            for player in self.players.values():
-                if player.username.lower() == wanted:
-                    return player
-        return None
+        return self.players.get(player_id)
 
     def _require_player(self, player_id):
         player = self.players.get(player_id)
@@ -226,31 +196,17 @@ class Game:
     # Message builders
     # --------------------------------------------------
 
-    def _status(self, player):
-        if self.phase == LOBBY:
-            return "WAITING"
-        if player.alive:
-            return "ALIVE"
-        if player.elimination_reason == REASON_DISCONNECTED:
-            return "DISCONNECTED"
-        return "ELIMINATED"
-
     def _player_list_message(self):
         host = next((p for p in self.players.values() if p.is_host), None)
         return {
             "type": "PLAYER_LIST",
-            "phase": self.phase,
-            "count": len(self.players),
-            "min_players": MIN_PLAYERS,
-            "max_players": MAX_PLAYERS,
+            "count": sum(p.connected for p in self.players.values()),
             "host_id": host.player_id if host else None,
             "players": [
                 {
-                    "player_id": p.player_id,
+                    "id": p.player_id,
                     "username": p.username,
                     "alive": p.alive,
-                    "status": self._status(p),
-                    "is_host": p.is_host,
                     "connected": p.connected,
                 }
                 for p in self.players.values()
@@ -300,7 +256,7 @@ class Game:
         """
         if self.phase != LOBBY:
             raise GameError(
-                "GAME_IN_PROGRESS",
+                "GAME_ALREADY_STARTED",
                 "A game is already in progress. Please try again later.",
             )
         if len(self.players) >= MAX_PLAYERS:
@@ -318,7 +274,7 @@ class Game:
             )
 
         player = Player(
-            player_id=self._next_player_id,
+            player_id=f"p{self._next_player_id}",
             username=name,
             is_host=not any(p.is_host for p in self.players.values()),
         )
@@ -329,13 +285,8 @@ class Game:
             _to_player(player.player_id, {
                 "type": "WELCOME",
                 "player_id": player.player_id,
-                "username": player.username,
-                "is_host": player.is_host,
-                "phase": self.phase,
-                "min_players": MIN_PLAYERS,
-                "max_players": MAX_PLAYERS,
-                "message": f"Welcome to HELL WEEK, {player.username}!",
             }),
+            _to_all(self._phase_message()),
             _to_all(self._player_list_message()),
             _to_all(_announcement(f"{player.username} joined the lobby.")),
         ]
@@ -409,7 +360,10 @@ class Game:
         player = self._require_player(player_id)
 
         if self.phase != LOBBY:
-            raise GameError("INVALID_PHASE", "The game has already started.")
+            raise GameError(
+                "GAME_ALREADY_STARTED",
+                "The game has already started.",
+            )
         if not player.is_host:
             raise GameError("NOT_HOST", "Only the host can start the game.")
         if len(self.players) < MIN_PLAYERS:
@@ -428,7 +382,6 @@ class Game:
             events.append(_to_player(p.player_id, {
                 "type": "ROLE",
                 "role": p.role,
-                "description": ROLE_DESCRIPTIONS[p.role],
             }))
         events.append(_to_all(self._player_list_message()))
         events += self._begin_night()
@@ -470,17 +423,8 @@ class Game:
 
     def _prompt_message(self, player):
         action = ROLE_ACTIONS[player.role]
-        texts = {
-            ACTION_INFECT: "Choose a student to infect tonight.",
-            ACTION_PROTECT: "Choose a student to protect tonight.",
-            ACTION_INVESTIGATE: (
-                "You suspect someone hasn't been showering. "
-                "Select a student to investigate tonight."
-            ),
-        }
         targets = [
-            {"player_id": p.player_id, "username": p.username}
-            for p in self.living_players()
+            p.player_id for p in self.living_players()
             # Only the Safe Guard may target themselves.
             if action == ACTION_PROTECT or p.player_id != player.player_id
         ]
@@ -488,17 +432,14 @@ class Game:
             "type": "PRIVATE_PROMPT",
             "action": action,
             "round": self.round,
-            "message": texts[action],
             "targets": targets,
-            "duration": self.durations[NIGHT],
         }
 
-    def submit_night_action(self, player_id, target, action=None,
-                            round_number=None):
+    def submit_night_action(self, player_id, target, round_number):
         """
         Validate and record one night action. The action type comes from
-        the player's role; `action` / `round_number` are optional
-        client-supplied hints that must match or the request is rejected.
+        the player's role. The client-supplied round must match the
+        current round.
         """
         player = self._require_player(player_id)
 
@@ -516,14 +457,16 @@ class Game:
             raise GameError(
                 "UNAUTHORIZED", "Your role has no night action."
             )
-        if action is not None and action != required:
+
+        if (
+            isinstance(round_number, bool) 
+            or not isinstance(round_number, int)
+            or round_number != self.round
+        ):
             raise GameError(
-                "UNAUTHORIZED", f"Your role can only {required} at night."
+                "INVALID_ROUND", "Round number does not match the current round."
             )
-        if round_number is not None and round_number != self.round:
-            raise GameError(
-                "OUTDATED", "That action is for a different round."
-            )
+        
         if player_id in self.night_submissions:
             raise GameError(
                 "DUPLICATE_ACTION", "You already acted tonight."
@@ -543,26 +486,17 @@ class Game:
 
         events = [_to_player(player_id, {
             "type": "ACTION_ACK",
-            "action": required,
+            "action": "NIGHT_ACTION",
             "round": self.round,
-            "target": target_player.player_id,
-            "target_name": target_player.username,
-            "message": "Action received.",
         })]
 
         if required == ACTION_INVESTIGATE:
             is_unshowered = target_player.role == UNSHOWERED
-            verdict = "is" if is_unshowered else "is not"
             events.append(_to_player(player_id, {
                 "type": "INVESTIGATION_RESULT",
                 "round": self.round,
                 "target": target_player.player_id,
-                "target_name": target_player.username,
                 "is_unshowered": is_unshowered,
-                "message": (
-                    f"{target_player.username} {verdict} "
-                    "the Unshowered Student."
-                ),
             }))
 
         if self._night_complete():
@@ -624,7 +558,7 @@ class Game:
             )),
         ]
 
-    def handle_chat(self, player_id, text):
+    def handle_chat(self, player_id, text, round_number):
         player = self._require_player(player_id)
 
         if self.phase != DISCUSSION:
@@ -632,10 +566,21 @@ class Game:
                 "INVALID_PHASE",
                 "Chat is only enabled during the discussion stage.",
             )
+        
+        if (
+            isinstance(round_number, bool)
+            or not isinstance(round_number, int)
+            or round_number != self.round
+        ):
+            raise GameError(
+                "INVALID_ROUND", "Round number does not match the current round."
+            )
+        
         if not player.alive:
             raise GameError(
                 "PLAYER_ELIMINATED", "Eliminated players cannot chat."
             )
+        
         if not isinstance(text, str):
             raise GameError("INVALID_MESSAGE", "Chat message must be text.")
 
@@ -650,9 +595,10 @@ class Game:
 
         return [_to_all({
             "type": "CHAT",
-            "sender_id": player.player_id,
-            "sender": player.username,
+            "player_id": player.player_id,
+            "username": player.username,
             "message": text,
+            "round": self.round,
         })]
 
     # --------------------------------------------------
@@ -667,17 +613,27 @@ class Game:
             _to_all(_announcement("Voting has begun. Cast your vote!")),
         ]
 
-    def submit_vote(self, player_id, target):
+    def submit_vote(self, player_id, target, round_number):
         player = self._require_player(player_id)
 
         if self.phase != VOTING:
             raise GameError(
                 "INVALID_PHASE", "Voting is not open right now."
             )
+        if (
+            isinstance(round_number, bool)
+            or not isinstance(round_number, int)
+            or round_number != self.round
+        ):
+            raise GameError(
+                "INVALID_ROUND", "Round number does not match the current round."
+            )
+        
         if not player.alive:
             raise GameError(
                 "PLAYER_ELIMINATED", "Eliminated players cannot vote."
             )
+        
         if player_id in self.votes:
             raise GameError("DUPLICATE_VOTE", "You already voted.")
 
@@ -697,9 +653,6 @@ class Game:
             "type": "ACTION_ACK",
             "action": ACTION_VOTE,
             "round": self.round,
-            "target": target_player.player_id,
-            "target_name": target_player.username,
-            "message": "Vote received.",
         })]
 
         if self._voting_complete():
@@ -730,11 +683,6 @@ class Game:
                 eliminated = self.players[leaders[0]]
                 text = None  # filled in after the elimination below
 
-        named_tally = {
-            self.players[pid].username: count
-            for pid, count in tally.items()
-        }
-
         events = []
         if eliminated is not None:
             events += self._eliminate(eliminated, REASON_VOTED_OUT)
@@ -744,7 +692,7 @@ class Game:
             )
 
         self.votes = {}
-        events.append(_to_all(_announcement(text, tally=named_tally)))
+        events.append(_to_all(_announcement(text)))
         events.append(_to_all(self._player_list_message()))
 
         winner = self._check_winner()
@@ -759,13 +707,22 @@ class Game:
     def _eliminate(self, player, reason):
         player.alive = False
         player.elimination_reason = reason
-        # Pending actions of an eliminated player are discarded.
+        # Discard actions made by or targeting the eliminated player.
         self.night_submissions.pop(player.player_id, None)
         self.votes.pop(player.player_id, None)
+        self.night_submissions = {
+            actor_id: target_id
+            for actor_id, target_id in self.night_submissions.items()
+            if target_id != player.player_id
+        }
+        self.votes = {
+            voter_id: target_id
+            for voter_id, target_id in self.votes.items()
+            if target_id != player.player_id
+        }
         return [_to_all({
             "type": "ELIMINATED",
             "player_id": player.player_id,
-            "username": player.username,
             "reason": reason,
             "round": self.round,
         })]
@@ -791,27 +748,14 @@ class Game:
 
     def get_results(self):
         """Final results with every role revealed."""
-        if self.winner == TEAM_STUDENTS:
-            message = (
-                "The Unshowered Student has been found! "
-                "The Komsai Students win!"
-            )
-        else:
-            message = (
-                "The Unshowered Student has infected the dorm! "
-                "The Unshowered Student wins!"
-            )
         return {
             "winner": self.winner,
-            "message": message,
-            "rounds": self.round,
             "players": [
                 {
-                    "player_id": p.player_id,
+                    "id": p.player_id,
                     "username": p.username,
                     "role": p.role,
                     "alive": p.alive,
-                    "status": self._status(p),
                 }
                 for p in self.players.values()
             ],

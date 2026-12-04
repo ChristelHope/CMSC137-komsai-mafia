@@ -3,7 +3,7 @@
 CMSC 137 - Laboratory Exercise 6
 HELL WEEK: Who Didn't Shower?
 
-Author: To be assigned (Member 2)
+Author: Tambolero
 Module: Server-side Networking
 
 Responsible for managing client connections,
@@ -58,98 +58,11 @@ LISTEN_BACKLOG = 16
 # If a client falls this many messages behind, it is dropped.
 MAX_OUTBOX = 500
 
-"""
-CMSC 137 - Laboratory Exercise 6
-HELL WEEK: Who Didn't Shower?
-
-Author: To be assigned (Member 2)
-Module: Server-side Networking
-
-Responsible for managing client connections,
-player registration, message routing,
-and communication with the game logic module.
-
-References:
-- docs/protocol.md
-- docs/game_rules.md
-
-HOW THE PIECES FIT
-------------------
-* One thread accepts connections.
-* One reader thread per client: recv -> MessageBuffer -> decode -> route.
-* One writer thread per client, fed by an outbox queue. Game code never
-  touches a socket; it just queues bytes. This keeps all socket writes
-  serialized per client, and a slow client can never freeze the server
-  while it holds the game lock.
-* ONE lock (`GameServer.lock`) protects the Game object and the table of
-  connected clients. Every handler takes it, calls game_logic, and sends
-  the returned events.
-* Phase timers (threading.Timer) take the same lock before touching
-  the game, and ignore themselves if the phase already moved on.
-
-WHERE EACH TODO LIVES
----------------------
- 1-2  GameServer.start()              socket, bind, listen
- 3    GameServer._accept_loop()       one thread per client
- 4-5  GameServer._register()          registration, lobby limits, clients{}
- 6-7  GameServer._dispatch()          public broadcast / private delivery
- 8    GameServer._handle_message()    validation and routing
- 9    game_logic.Game                 all rules
- 10   GameServer.lock + ClientConnection outbox
- 11   GameServer._drop_client()       disconnects and errors
- 12   GameServer.shutdown()           safe shutdown
-
-Run:  python server.py [--port 5000] [--night 30] [--discussion 60] [--voting 30]
-"""
-
-import argparse
-import logging
-import os
-import queue
-import socket
-import sys
-import threading
-import time
-
-from protocol import (
-    DEFAULT_PORT,
-    SERVER_HOST,
-    BUFFER_SIZE,
-    MIN_PLAYERS,
-    MAX_PLAYERS,
-    encode_message,
-    decode_message,
-    MessageBuffer,
-    ProtocolError
-)
-
-from game_logic import (
-    Game,
-    GameError,
-    NIGHT,
-    DISCUSSION,
-    VOTING,
-    NIGHT_DURATION,
-    DISCUSSION_DURATION,
-    VOTING_DURATION,
-)
-
 
 log = logging.getLogger("server")
-
-# Seconds a new connection has to send its JOIN message.
-JOIN_TIMEOUT = 10
-# How often the accept loop wakes up to check for shutdown. (Needed so
-# Ctrl+C works on Windows, where a blocking accept() ignores it.)
-ACCEPT_TIMEOUT = 0.25
-LISTEN_BACKLOG = 16
-# If a client falls this many messages behind, it is dropped.
-MAX_OUTBOX = 500
-
 
 def make_error(code, message):
     return {"type": "ERROR", "code": code, "message": message}
-
 
 def get_local_ip():
     """Best-effort LAN address, shown so players know what to type."""
@@ -405,6 +318,12 @@ class GameServer:
     def _register(self, conn, message):
         """Handle JOIN. Returns False if the connection must be closed."""
         with self.lock:
+            if "username" not in message:
+                conn.send(make_error(
+                    "INVALID_USERNAME",
+                    "Username is required.",
+                ))
+                return False
             try:
                 player, events = self.game.add_player(
                     message.get("username")
@@ -416,7 +335,7 @@ class GameServer:
 
             conn.player_id = player.player_id
             self.clients[player.player_id] = conn
-            log.info("%s registered as '%s' (id %d)",
+            log.info("%s registered as '%s' (id %s)",
                      conn.label, player.username, player.player_id)
             self._dispatch(events)
 
@@ -471,29 +390,51 @@ class GameServer:
         game = self.game
 
         if message_type == "START_GAME":
-            log.info("Player %d requested START_GAME", player_id)
+            log.info("Player %s requested START_GAME", player_id)
             return game.start_game(player_id)
 
         if message_type == "CHAT":
-            text = message.get("message", message.get("text"))
-            return game.handle_chat(player_id, text)
+            if "message" not in message:
+                raise GameError("INVALID_MESSAGE", "Chat message is required.")
+            if "round" not in message:
+                raise GameError("INVALID_ROUND", "Round number is required.")
+            return game.handle_chat(
+                player_id,
+                message.get("message"),
+                message.get("round"),
+            )
 
         if message_type == "VOTE":
-            return game.submit_vote(player_id, message.get("target"))
+            if "target" not in message:
+                raise GameError("INVALID_TARGET", "Vote target is required.")
+            if "round" not in message:
+                raise GameError("INVALID_ROUND", "Round number is required.")
+            return game.submit_vote(
+                player_id,
+                message.get("target"),
+                message.get("round"),
+            )
 
         if message_type == "NIGHT_ACTION":
+            if "target" not in message:
+                raise GameError("INVALID_TARGET", "Night target is required.")
+            if "round" not in message:
+                raise GameError("INVALID_ROUND", "Round number is required.")
             return game.submit_night_action(
                 player_id,
                 message.get("target"),
-                action=message.get("action"),
                 round_number=message.get("round"),
             )
 
         if message_type == "JOIN":
-            raise GameError("ALREADY_JOINED", "You are already registered.")
+            raise GameError(
+                "INVALID_MESSAGE",
+                "JOIN is only allowed before registration.",
+            )
 
         raise GameError(
-            "UNKNOWN_TYPE", f"Unsupported message type: {message_type}"
+            "INVALID_MESSAGE",
+            f"Unsupported message type: {message_type}",
         )
 
     # --------------------------------------------------
@@ -505,7 +446,7 @@ class GameServer:
         Deliver (recipient, message) events from game_logic.
 
         recipient None -> everyone connected (public)
-        recipient int  -> only that player's connection (private)
+        recipient str  -> only that player's connection (private)
         """
         with self.lock:
             for recipient, message in events:
@@ -569,7 +510,7 @@ class GameServer:
 
             if player_id is not None and self.clients.get(player_id) is conn:
                 del self.clients[player_id]
-                log.info("Player %d disconnected", player_id)
+                log.info("Player %s disconnected", player_id)
                 try:
                     events = self.game.remove_player(player_id)
                 except Exception:
@@ -617,7 +558,6 @@ class GameServer:
                 conn.send({
                     "type": "ANNOUNCEMENT",
                     "message": "The server is shutting down.",
-                    "server_shutdown": True,
                 })
                 conn.close_after_flush()
 
@@ -687,7 +627,6 @@ def main():
     finally:
         server.shutdown()
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())
