@@ -3,7 +3,7 @@
 CMSC 137 - Laboratory Exercise 6
 HELL WEEK: Who Didn't Shower?
 
-Author: Tambolero
+Author: Tambolero, Marinelle Joan
 Module: Server-side Networking
 
 Responsible for managing client connections,
@@ -58,8 +58,6 @@ LISTEN_BACKLOG = 16
 # If a client falls this many messages behind, it is dropped.
 MAX_OUTBOX = 500
 
-
-log = logging.getLogger("server")
 
 def make_error(code, message):
     return {"type": "ERROR", "code": code, "message": message}
@@ -205,7 +203,7 @@ class GameServer:
         self._timer_phase_id = -1
 
     # --------------------------------------------------
-    # TODO 1, 2 - create, bind, listen
+    # Create, bind, listen
     # --------------------------------------------------
 
     def start(self):
@@ -236,7 +234,7 @@ class GameServer:
         log.info("Listening on %s:%d", self.host, self.port)
 
     # --------------------------------------------------
-    # TODO 3 - accept clients, one thread each
+    # Accept clients, one thread each
     # --------------------------------------------------
 
     def _accept_loop(self):
@@ -312,7 +310,7 @@ class GameServer:
                     return
 
     # --------------------------------------------------
-    # TODO 4, 5 - registration and lobby limits
+    # Registration and lobby limits
     # --------------------------------------------------
 
     def _register(self, conn, message):
@@ -343,7 +341,7 @@ class GameServer:
         return True
 
     # --------------------------------------------------
-    # TODO 8 - validate and route incoming messages
+    # Validate and route incoming messages
     # --------------------------------------------------
 
     def _handle_message(self, conn, message):
@@ -385,8 +383,9 @@ class GameServer:
         return True
 
     def _route_to_game(self, player_id, message_type, message):
-        # TODO 9 - the identity always comes from the registered
-        # connection (player_id), never from anything in the message.
+        # The sender's identity comes from the registered
+        # connection, never from the incoming message.
+        
         game = self.game
 
         if message_type == "START_GAME":
@@ -438,7 +437,7 @@ class GameServer:
         )
 
     # --------------------------------------------------
-    # TODO 6, 7 - public broadcast and private delivery
+    # Public broadcast and private delivery
     # --------------------------------------------------
 
     def _dispatch(self, events):
@@ -499,7 +498,7 @@ class GameServer:
             self._sync_timer()
 
     # --------------------------------------------------
-    # TODO 11 - disconnections and errors
+    # Disconnections and errors
     # --------------------------------------------------
 
     def _drop_client(self, conn):
@@ -534,7 +533,7 @@ class GameServer:
             log.info("All players left. Lobby reset.")
 
     # --------------------------------------------------
-    # TODO 12 - safe shutdown
+    # Safe shutdown
     # --------------------------------------------------
 
     def shutdown(self):
