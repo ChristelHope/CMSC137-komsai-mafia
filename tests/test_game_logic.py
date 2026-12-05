@@ -1,103 +1,755 @@
-
 """
 CMSC 137 - Laboratory Exercise 6
 HELL WEEK: Who Didn't Shower?
 
-Author: To be assigned (Member 2)
-Module: Game Logic Tests
+Author: Ong, Christel Hope
+Module: Automated Game Logic Testing
 
-Tests role assignment, game phases, night actions,
-voting, eliminations, and winning conditions.
-
-References:
-- game_logic.py
-- docs/game_rules.md
-- docs/protocol.md
+Tests the server-side game rules independently
+of TCP networking and the graphical interface.
 """
 
 import unittest
+import random
+
+from game_logic import (
+    Game,
+    GameError,
+    LOBBY,
+    NIGHT,
+    DISCUSSION,
+    VOTING,
+    GAME_OVER,
+    UNSHOWERED,
+    SAFE_GUARD,
+    HYGIENE_INSPECTOR,
+    CIVILIAN,
+    TEAM_STUDENTS,
+    TEAM_UNSHOWERED
+)
+
+from protocol import MIN_PLAYERS, MAX_PLAYERS
 
 
-# ==================================================
-# 1. ROLE ASSIGNMENT TESTS
-# ==================================================
+class TestGameLogic(unittest.TestCase):
 
-# TODO 1: Test minimum and maximum player limits.
+    # ==========================================
+    # TEST SETUP AND HELPER METHODS
+    # ==========================================
 
-# TODO 2: Test correct distribution of player roles.
+    def setUp(self):
+        self.game = Game(rng=random.Random(42))
 
-# TODO 3: Test random role assignment.
+    def add_players(self, count=MIN_PLAYERS):
+        """Register a specified number of players."""
 
+        players = []
 
-# ==================================================
-# 2. GAME PHASE TESTS
-# ==================================================
+        for i in range(count):
+            player, events = self.game.add_player(
+                f"Player{i + 1}"
+            )
+            players.append(player)
 
-# TODO 4: Test valid game phase transitions.
+        return players
 
-# TODO 5: Test round number progression.
+    def start_match(self, count=MIN_PLAYERS):
+        """Create a lobby and start a match."""
 
-# TODO 6: Test phase timeout handling.
+        players = self.add_players(count)
+        events = self.game.start_game(
+            players[0].player_id
+        )
 
+        return players, events
 
-# ==================================================
-# 3. NIGHT ACTION TESTS
-# ==================================================
+    def get_role(self, role):
+        """Find the player assigned a specific role."""
 
-# TODO 7: Test successful infection.
+        return next(
+            player
+            for player in self.game.players.values()
+            if player.role == role
+        )
 
-# TODO 8: Test successful protection.
+    def advance_to_voting(self):
+        """Advance phases without waiting for timers."""
 
-# TODO 9: Test infection prevented by protection.
+        self.game.on_timeout()
+        self.game.on_timeout()
 
-# TODO 10: Test Hygiene Inspector investigation results.
+        self.assertEqual(self.game.phase, VOTING)
 
-# TODO 11: Test invalid nighttime targets.
+    def assert_game_error(self, code, function, *args):
+        """Verify that an invalid request is rejected."""
 
-# TODO 12: Test duplicate nighttime actions.
+        with self.assertRaises(GameError) as context:
+            function(*args)
 
-# TODO 13: Test missing actions during timeout.
+        self.assertEqual(context.exception.code, code)
 
+    # ==========================================
+    # LOBBY AND PLAYER REGISTRATION
+    # ==========================================
 
-# ==================================================
-# 4. VOTING TESTS
-# ==================================================
+    def test_initial_game_state(self):
+        self.assertEqual(self.game.phase, LOBBY)
+        self.assertEqual(self.game.round, 0)
+        self.assertEqual(len(self.game.players), 0)
+        self.assertIsNone(self.game.winner)
 
-# TODO 14: Test valid player votes.
+    def test_player_registration(self):
+        player, events = self.game.add_player("Player1")
 
-# TODO 15: Test rejection of self-voting.
+        self.assertEqual(player.player_id, "p1")
+        self.assertEqual(player.username, "Player1")
+        self.assertTrue(player.connected)
+        self.assertTrue(player.alive)
 
-# TODO 16: Test rejection of duplicate votes.
+        self.assertIn(
+            (
+                "p1",
+                {
+                    "type": "WELCOME",
+                    "player_id": "p1"
+                }
+            ),
+            events
+        )
 
-# TODO 17: Test elimination through voting.
+    def test_first_player_is_host(self):
+        players = self.add_players(2)
 
-# TODO 18: Test tied voting results.
+        self.assertTrue(players[0].is_host)
+        self.assertFalse(players[1].is_host)
 
-# TODO 19: Test voting with no submitted votes.
+    def test_duplicate_username(self):
+        self.game.add_player("Player1")
 
+        self.assert_game_error(
+            "USERNAME_TAKEN",
+            self.game.add_player,
+            "player1"
+        )
 
-# ==================================================
-# 5. ELIMINATION AND WINNING CONDITION TESTS
-# ==================================================
+    def test_invalid_username(self):
+        for username in ["", "   ", None, "A" * 21]:
+            with self.subTest(username=username):
+                self.assert_game_error(
+                    "INVALID_USERNAME",
+                    self.game.add_player,
+                    username
+                )
 
-# TODO 20: Test eliminated player restrictions.
+    def test_maximum_players(self):
+        self.add_players(MAX_PLAYERS)
 
-# TODO 21: Test student team victory.
+        self.assert_game_error(
+            "LOBBY_FULL",
+            self.game.add_player,
+            "ExtraPlayer"
+        )
 
-# TODO 22: Test Unshowered Student victory.
+    def test_host_transfer(self):
+        players = self.add_players(3)
 
-# TODO 23: Test continuation when neither team wins.
+        self.game.remove_player(players[0].player_id)
 
+        self.assertTrue(players[1].is_host)
+        self.assertNotIn(
+            players[0].player_id,
+            self.game.players
+        )
 
-# ==================================================
-# 6. DISCONNECTION TESTS
-# ==================================================
+    def test_minimum_players_required(self):
+        players = self.add_players(MIN_PLAYERS - 1)
 
-# TODO 24: Test player elimination upon disconnection.
+        self.assert_game_error(
+            "NOT_ENOUGH_PLAYERS",
+            self.game.start_game,
+            players[0].player_id
+        )
 
-# TODO 25: Test invalidation of affected pending actions.
+    def test_only_host_can_start(self):
+        players = self.add_players()
 
-# TODO 26: Test winning conditions after disconnection.
+        self.assert_game_error(
+            "NOT_HOST",
+            self.game.start_game,
+            players[1].player_id
+        )
+
+    def test_no_join_after_game_start(self):
+        self.start_match()
+
+        self.assert_game_error(
+            "GAME_ALREADY_STARTED",
+            self.game.add_player,
+            "LatePlayer"
+        )
+
+    # ==========================================
+    # ROLE ASSIGNMENT AND CONFIDENTIALITY
+    # ==========================================
+
+    def test_role_distribution(self):
+        players, events = self.start_match()
+
+        roles = [player.role for player in players]
+
+        self.assertEqual(roles.count(UNSHOWERED), 1)
+        self.assertEqual(roles.count(SAFE_GUARD), 1)
+        self.assertEqual(roles.count(HYGIENE_INSPECTOR), 1)
+        self.assertEqual(
+            roles.count(CIVILIAN),
+            MIN_PLAYERS - 3
+        )
+
+    def test_private_role_assignment(self):
+        players, events = self.start_match()
+
+        role_events = [
+            (recipient, message)
+            for recipient, message in events
+            if message["type"] == "ROLE"
+        ]
+
+        self.assertEqual(len(role_events), MIN_PLAYERS)
+
+        for recipient, message in role_events:
+            self.assertIsNotNone(recipient)
+
+            self.assertEqual(
+                message["role"],
+                self.game.players[recipient].role
+            )
+
+    def test_public_player_list_hides_roles(self):
+        self.start_match()
+
+        message = self.game._player_list_message()
+
+        for player in message["players"]:
+            self.assertNotIn("role", player)
+
+    def test_game_starts_at_night(self):
+        self.start_match()
+
+        self.assertEqual(self.game.phase, NIGHT)
+        self.assertEqual(self.game.round, 1)
+
+    # ==========================================
+    # NIGHT ACTIONS
+    # ==========================================
+
+    def test_private_night_prompts(self):
+        players, events = self.start_match()
+
+        prompts = [
+            (recipient, message)
+            for recipient, message in events
+            if message["type"] == "PRIVATE_PROMPT"
+        ]
+
+        self.assertEqual(len(prompts), 3)
+
+        for recipient, message in prompts:
+            player = self.game.players[recipient]
+
+            self.assertNotEqual(player.role, CIVILIAN)
+
+            if player.role == SAFE_GUARD:
+                self.assertIn(
+                    recipient,
+                    message["targets"]
+                )
+            else:
+                self.assertNotIn(
+                    recipient,
+                    message["targets"]
+                )
+
+    def test_civilian_cannot_perform_night_action(self):
+        self.start_match()
+
+        civilian = self.get_role(CIVILIAN)
+        target = self.get_role(UNSHOWERED)
+
+        self.assert_game_error(
+            "UNAUTHORIZED",
+            self.game.submit_night_action,
+            civilian.player_id,
+            target.player_id,
+            self.game.round
+        )
+
+    def test_invalid_night_round(self):
+        self.start_match()
+
+        attacker = self.get_role(UNSHOWERED)
+        target = self.get_role(CIVILIAN)
+
+        self.assert_game_error(
+            "INVALID_ROUND",
+            self.game.submit_night_action,
+            attacker.player_id,
+            target.player_id,
+            self.game.round + 1
+        )
+
+    def test_duplicate_night_action(self):
+        self.start_match()
+
+        attacker = self.get_role(UNSHOWERED)
+        target = self.get_role(CIVILIAN)
+
+        self.game.submit_night_action(
+            attacker.player_id,
+            target.player_id,
+            self.game.round
+        )
+
+        self.assert_game_error(
+            "DUPLICATE_ACTION",
+            self.game.submit_night_action,
+            attacker.player_id,
+            target.player_id,
+            self.game.round
+        )
+
+    def test_invalid_night_target(self):
+        self.start_match()
+
+        attacker = self.get_role(UNSHOWERED)
+
+        self.assert_game_error(
+            "INVALID_TARGET",
+            self.game.submit_night_action,
+            attacker.player_id,
+            "nonexistent",
+            self.game.round
+        )
+
+    def test_unshowered_cannot_target_self(self):
+        self.start_match()
+
+        attacker = self.get_role(UNSHOWERED)
+
+        self.assert_game_error(
+            "INVALID_TARGET",
+            self.game.submit_night_action,
+            attacker.player_id,
+            attacker.player_id,
+            self.game.round
+        )
+
+    def test_successful_infection(self):
+        self.start_match()
+
+        attacker = self.get_role(UNSHOWERED)
+        target = self.get_role(CIVILIAN)
+
+        self.game.submit_night_action(
+            attacker.player_id,
+            target.player_id,
+            self.game.round
+        )
+
+        self.game.on_timeout()
+
+        self.assertFalse(target.alive)
+        self.assertEqual(
+            target.elimination_reason,
+            "INFECTION"
+        )
+        self.assertEqual(self.game.phase, DISCUSSION)
+
+    def test_successful_protection(self):
+        self.start_match()
+
+        attacker = self.get_role(UNSHOWERED)
+        guard = self.get_role(SAFE_GUARD)
+        target = self.get_role(CIVILIAN)
+
+        self.game.submit_night_action(
+            attacker.player_id,
+            target.player_id,
+            self.game.round
+        )
+
+        self.game.submit_night_action(
+            guard.player_id,
+            target.player_id,
+            self.game.round
+        )
+
+        self.game.on_timeout()
+
+        self.assertTrue(target.alive)
+
+    def test_guard_can_protect_self(self):
+        self.start_match()
+
+        guard = self.get_role(SAFE_GUARD)
+
+        self.game.submit_night_action(
+            guard.player_id,
+            guard.player_id,
+            self.game.round
+        )
+
+        self.assertEqual(
+            self.game.night_submissions[guard.player_id],
+            guard.player_id
+        )
+
+    def test_private_investigation_result(self):
+        self.start_match()
+
+        inspector = self.get_role(HYGIENE_INSPECTOR)
+        attacker = self.get_role(UNSHOWERED)
+
+        events = self.game.submit_night_action(
+            inspector.player_id,
+            attacker.player_id,
+            self.game.round
+        )
+
+        events += self.game.on_timeout()
+
+        results = [
+            (recipient, message)
+            for recipient, message in events
+            if message["type"] == "INVESTIGATION_RESULT"
+        ]
+
+        self.assertEqual(len(results), 1)
+
+        recipient, message = results[0]
+
+        self.assertEqual(recipient, inspector.player_id)
+        self.assertEqual(message["target"], attacker.player_id)
+        self.assertTrue(message["is_unshowered"])
+
+    def test_night_ends_when_all_actions_submitted(self):
+        self.start_match()
+
+        attacker = self.get_role(UNSHOWERED)
+        guard = self.get_role(SAFE_GUARD)
+        inspector = self.get_role(HYGIENE_INSPECTOR)
+        target = self.get_role(CIVILIAN)
+
+        for actor, selected in [
+            (attacker, target),
+            (guard, target),
+            (inspector, attacker)
+        ]:
+            self.game.submit_night_action(
+                actor.player_id,
+                selected.player_id,
+                self.game.round
+            )
+
+        self.assertEqual(self.game.phase, DISCUSSION)
+        self.assertTrue(target.alive)
+
+    # ==========================================
+    # DISCUSSION AND PUBLIC CHAT
+    # ==========================================
+
+    def test_public_chat(self):
+        players, events = self.start_match()
+
+        self.game.on_timeout()
+
+        events = self.game.handle_chat(
+            players[0].player_id,
+            "Hello everyone!",
+            self.game.round
+        )
+
+        self.assertEqual(
+            events,
+            [
+                (
+                    None,
+                    {
+                        "type": "CHAT",
+                        "player_id": players[0].player_id,
+                        "username": players[0].username,
+                        "message": "Hello everyone!",
+                        "round": self.game.round
+                    }
+                )
+            ]
+        )
+
+    def test_chat_rejected_during_night(self):
+        players, events = self.start_match()
+
+        self.assert_game_error(
+            "INVALID_PHASE",
+            self.game.handle_chat,
+            players[0].player_id,
+            "Hello!",
+            self.game.round
+        )
+
+    def test_invalid_chat_round(self):
+        players, events = self.start_match()
+
+        self.game.on_timeout()
+
+        self.assert_game_error(
+            "INVALID_ROUND",
+            self.game.handle_chat,
+            players[0].player_id,
+            "Hello!",
+            self.game.round + 1
+        )
+
+    # ==========================================
+    # VOTING
+    # ==========================================
+
+    def test_vote_acknowledgment(self):
+        players, events = self.start_match()
+
+        self.advance_to_voting()
+
+        events = self.game.submit_vote(
+            players[0].player_id,
+            players[1].player_id,
+            self.game.round
+        )
+
+        self.assertIn(
+            (
+                players[0].player_id,
+                {
+                    "type": "ACTION_ACK",
+                    "action": "VOTE",
+                    "round": self.game.round
+                }
+            ),
+            events
+        )
+
+    def test_duplicate_vote(self):
+        players, events = self.start_match()
+
+        self.advance_to_voting()
+
+        self.game.submit_vote(
+            players[0].player_id,
+            players[1].player_id,
+            self.game.round
+        )
+
+        self.assert_game_error(
+            "DUPLICATE_VOTE",
+            self.game.submit_vote,
+            players[0].player_id,
+            players[1].player_id,
+            self.game.round
+        )
+
+    def test_self_vote_rejected(self):
+        players, events = self.start_match()
+
+        self.advance_to_voting()
+
+        self.assert_game_error(
+            "INVALID_TARGET",
+            self.game.submit_vote,
+            players[0].player_id,
+            players[0].player_id,
+            self.game.round
+        )
+
+    def test_invalid_vote_round(self):
+        players, events = self.start_match()
+
+        self.advance_to_voting()
+
+        self.assert_game_error(
+            "INVALID_ROUND",
+            self.game.submit_vote,
+            players[0].player_id,
+            players[1].player_id,
+            self.game.round + 1
+        )
+
+    def test_tied_vote(self):
+        players, events = self.start_match()
+
+        self.advance_to_voting()
+
+        self.game.submit_vote(
+            players[0].player_id,
+            players[1].player_id,
+            self.game.round
+        )
+
+        self.game.submit_vote(
+            players[1].player_id,
+            players[0].player_id,
+            self.game.round
+        )
+
+        self.game.on_timeout()
+
+        self.assertTrue(
+            all(player.alive for player in players)
+        )
+        self.assertEqual(self.game.phase, NIGHT)
+        self.assertEqual(self.game.round, 2)
+
+    def test_no_votes_cast(self):
+        players, events = self.start_match()
+
+        self.advance_to_voting()
+        self.game.on_timeout()
+
+        self.assertTrue(
+            all(player.alive for player in players)
+        )
+        self.assertEqual(self.game.round, 2)
+
+    # ==========================================
+    # WINNING CONDITIONS
+    # ==========================================
+
+    def test_students_win(self):
+        players, events = self.start_match()
+
+        attacker = self.get_role(UNSHOWERED)
+
+        self.advance_to_voting()
+
+        for player in players:
+            if player != attacker:
+                self.game.submit_vote(
+                    player.player_id,
+                    attacker.player_id,
+                    self.game.round
+                )
+
+        self.game.on_timeout()
+
+        self.assertFalse(attacker.alive)
+        self.assertEqual(self.game.phase, GAME_OVER)
+        self.assertEqual(self.game.winner, TEAM_STUDENTS)
+
+    def test_unshowered_wins(self):
+        players, events = self.start_match()
+
+        attacker = self.get_role(UNSHOWERED)
+
+        opponents = [
+            player for player in players
+            if player != attacker
+        ]
+
+        for player in opponents[:-1]:
+            self.game.remove_player(player.player_id)
+
+        self.assertEqual(self.game.phase, GAME_OVER)
+        self.assertEqual(
+            self.game.winner,
+            TEAM_UNSHOWERED
+        )
+
+    def test_game_over_reveals_roles(self):
+        self.start_match()
+
+        attacker = self.get_role(UNSHOWERED)
+
+        events = self.game.remove_player(
+            attacker.player_id
+        )
+
+        results = [
+            message
+            for recipient, message in events
+            if message["type"] == "GAME_OVER"
+        ]
+
+        self.assertEqual(len(results), 1)
+        self.assertEqual(
+            results[0]["winner"],
+            TEAM_STUDENTS
+        )
+
+        for player in results[0]["players"]:
+            self.assertIn("role", player)
+
+    # ==========================================
+    # DISCONNECTION HANDLING
+    # ==========================================
+
+    def test_midgame_disconnection(self):
+        self.start_match()
+
+        civilian = self.get_role(CIVILIAN)
+
+        self.game.remove_player(civilian.player_id)
+
+        self.assertFalse(civilian.connected)
+        self.assertFalse(civilian.alive)
+        self.assertEqual(
+            civilian.elimination_reason,
+            "DISCONNECT"
+        )
+
+    def test_connected_player_count(self):
+        self.start_match()
+
+        civilian = self.get_role(CIVILIAN)
+
+        self.game.remove_player(civilian.player_id)
+
+        message = self.game._player_list_message()
+
+        self.assertEqual(
+            message["count"],
+            MIN_PLAYERS - 1
+        )
+
+    def test_disconnected_target_action_removed(self):
+        self.start_match()
+
+        attacker = self.get_role(UNSHOWERED)
+        target = self.get_role(CIVILIAN)
+
+        self.game.submit_night_action(
+            attacker.player_id,
+            target.player_id,
+            self.game.round
+        )
+
+        self.game.remove_player(target.player_id)
+
+        self.assertNotIn(
+            attacker.player_id,
+            self.game.night_submissions
+        )
+
+    def test_eliminated_player_cannot_chat(self):
+        self.start_match()
+
+        civilian = self.get_role(CIVILIAN)
+
+        self.game.remove_player(civilian.player_id)
+        self.game.on_timeout()
+
+        self.assert_game_error(
+            "PLAYER_ELIMINATED",
+            self.game.handle_chat,
+            civilian.player_id,
+            "I am still here!",
+            self.game.round
+        )
 
 
 if __name__ == "__main__":
