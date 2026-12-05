@@ -308,3 +308,8 @@ class GameClient:
             self.incoming_messages.put({
                 "type": "LOCAL_DISCONNECTED"
             })
+
+# if __name__ == "__main__":
+#     client = GameClient()
+#     client.connect("127.0.0.1", 5000, "TestPlayer")
+#     print(client.incoming_messages.get(timeout=5))
