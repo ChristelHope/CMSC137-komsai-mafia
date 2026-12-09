@@ -203,7 +203,7 @@ class GameServer:
         self._timer_phase_id = -1
 
     # --------------------------------------------------
-    # Create, bind, listen
+    # Create, Bind, Listen
     # --------------------------------------------------
 
     def start(self):
@@ -383,9 +383,8 @@ class GameServer:
         return True
 
     def _route_to_game(self, player_id, message_type, message):
-        # The sender's identity comes from the registered
-        # connection, never from the incoming message.
-        
+        # The identity always comes from the registered
+        # connection (player_id), never from anything in the message.
         game = self.game
 
         if message_type == "START_GAME":
@@ -393,10 +392,8 @@ class GameServer:
             return game.start_game(player_id)
 
         if message_type == "CHAT":
-            if "message" not in message:
-                raise GameError("INVALID_MESSAGE", "Chat message is required.")
-            if "round" not in message:
-                raise GameError("INVALID_ROUND", "Round number is required.")
+            self._require_field(message, "message", "INVALID_MESSAGE", "Chat message is required.")
+            self._require_field(message, "round", "INVALID_ROUND", "Round number is required.")
             return game.handle_chat(
                 player_id,
                 message.get("message"),
@@ -404,10 +401,8 @@ class GameServer:
             )
 
         if message_type == "VOTE":
-            if "target" not in message:
-                raise GameError("INVALID_TARGET", "Vote target is required.")
-            if "round" not in message:
-                raise GameError("INVALID_ROUND", "Round number is required.")
+            self._require_field(message, "target", "INVALID_TARGET", "Vote target is required.")
+            self._require_field(message, "round", "INVALID_ROUND", "Round number is required.")
             return game.submit_vote(
                 player_id,
                 message.get("target"),
@@ -415,10 +410,8 @@ class GameServer:
             )
 
         if message_type == "NIGHT_ACTION":
-            if "target" not in message:
-                raise GameError("INVALID_TARGET", "Night target is required.")
-            if "round" not in message:
-                raise GameError("INVALID_ROUND", "Round number is required.")
+            self._require_field(message, "target", "INVALID_TARGET", "Night target is required.")
+            self._require_field(message, "round", "INVALID_ROUND", "Round number is required.")
             return game.submit_night_action(
                 player_id,
                 message.get("target"),
@@ -435,6 +428,11 @@ class GameServer:
             "INVALID_MESSAGE",
             f"Unsupported message type: {message_type}",
         )
+
+    @staticmethod
+    def _require_field(message, field, code, text):
+        if field not in message:
+            raise GameError(code, text)
 
     # --------------------------------------------------
     # Public broadcast and private delivery

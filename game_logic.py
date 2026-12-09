@@ -193,6 +193,36 @@ class Game:
         if player is None:
             raise GameError("UNKNOWN_PLAYER", "You are not registered.")
         return player
+    
+    
+    def _require_round(self, round_number):                 # validates round number and 
+        if (
+            isinstance(round_number, bool)
+            or not isinstance(round_number, int)
+            or round_number != self.round
+        ):
+            raise GameError("INVALID_ROUND", "Round number does not match the current round.")
+
+    def _require_alive(self, player, action):
+        if not player.alive:
+            raise GameError(
+                "PLAYER_ELIMINATED",
+                f"Eliminated players cannot {action}.",
+            )
+
+    def _require_living_target(
+        self,
+        target,
+        allow_self=False,
+        player_id=None,
+        invalid_text="Choose a living student as your target.",
+    ):
+        target_player = self.find_player(target)
+        if target_player is None or not target_player.alive:
+            raise GameError("INVALID_TARGET", invalid_text)
+        if not allow_self and target_player.player_id == player_id:
+            raise GameError("INVALID_TARGET", "You cannot target yourself.")
+        return target_player
 
     def _validate_round(self, round_number):
         """Reject invalid or outdated round numbers."""
@@ -366,7 +396,7 @@ class Game:
         return events
 
     # --------------------------------------------------
-    # Starting the game, roles
+    # Starting the game, roles  
     # --------------------------------------------------
 
     def start_game(self, player_id):
@@ -415,7 +445,7 @@ class Game:
             )
 
     # --------------------------------------------------
-    # Night phase
+    # Night phase 
     # --------------------------------------------------
 
     def _begin_night(self):
@@ -463,10 +493,7 @@ class Game:
             raise GameError(
                 "INVALID_PHASE", "Night actions are only allowed at night."
             )
-        if not player.alive:
-            raise GameError(
-                "PLAYER_ELIMINATED", "Eliminated players cannot act."
-            )
+        self._require_alive(player, "act")
 
         required = ROLE_ACTIONS.get(player.role)
         if required is None:
@@ -474,22 +501,18 @@ class Game:
                 "UNAUTHORIZED", "Your role has no night action."
             )
 
-        self._validate_round(round_number)
-
+        self._require_round(round_number)
+        
         if player_id in self.night_submissions:
             raise GameError(
                 "DUPLICATE_ACTION", "You already acted tonight."
             )
 
-        target_player = self.find_player(target)
-        if target_player is None or not target_player.alive:
-            raise GameError(
-                "INVALID_TARGET", "Choose a living student as your target."
-            )
-        if target_player.player_id == player_id and required != ACTION_PROTECT:
-            raise GameError(
-                "INVALID_TARGET", "You cannot target yourself."
-            )
+        target_player = self._require_living_target(
+            target,
+            allow_self=required == ACTION_PROTECT,
+            player_id=player_id,
+        )
 
         self.night_submissions[player_id] = target_player.player_id
 
@@ -577,14 +600,10 @@ class Game:
                 "INVALID_PHASE",
                 "Chat is only enabled during the discussion stage.",
             )
-
-        self._validate_round(round_number)
-
-        if not player.alive:
-            raise GameError(
-                "PLAYER_ELIMINATED", "Eliminated players cannot chat."
-            )
-
+        
+        self._require_round(round_number)
+        self._require_alive(player, "chat")
+        
         if not isinstance(text, str):
             raise GameError("INVALID_MESSAGE", "Chat message must be text.")
 
@@ -606,7 +625,7 @@ class Game:
         })]
 
     # --------------------------------------------------
-    # Voting phase
+    # Voting phase  
     # --------------------------------------------------
 
     def _begin_voting(self):
@@ -625,25 +644,17 @@ class Game:
             raise GameError(
                 "INVALID_PHASE", "Voting is not open right now."
             )
-        self._validate_round(round_number)
-
-        if not player.alive:
-            raise GameError(
-                "PLAYER_ELIMINATED", "Eliminated players cannot vote."
-            )
-
+        self._require_round(round_number)
+        self._require_alive(player, "vote")
+        
         if player_id in self.votes:
             raise GameError("DUPLICATE_VOTE", "You already voted.")
 
-        target_player = self.find_player(target)
-        if target_player is None or not target_player.alive:
-            raise GameError(
-                "INVALID_TARGET", "Vote for a living student."
-            )
-        if target_player.player_id == player_id:
-            raise GameError(
-                "INVALID_TARGET", "You cannot vote for yourself."
-            )
+        target_player = self._require_living_target(
+            target,
+            player_id=player_id,
+            invalid_text="Vote for a living student.",
+        )
 
         self.votes[player_id] = target_player.player_id
 
@@ -699,7 +710,7 @@ class Game:
         return events + self._begin_night()
 
     # --------------------------------------------------
-    # Eliminations and winning conditions
+    # Eliminations and winning conditions 
     # --------------------------------------------------
 
     def _eliminate(self, player, reason):
