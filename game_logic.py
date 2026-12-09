@@ -2,7 +2,7 @@
 CMSC 137 - Laboratory Exercise 6
 HELL WEEK: Who Didn't Shower?
 
-Author: Tambolero
+Author: Tambolero, Marinelle Joan
 Module: Server-side Game Logic
 
 Responsible for managing player roles, game phases,
@@ -116,7 +116,7 @@ def _announcement(text, **extra):
 
 
 # ==================================================
-# 6. PLAYER STATE 
+# 6. PLAYER STATE
 # ==================================================
 
 @dataclass
@@ -179,9 +179,11 @@ class Game:
         return [p for p in self.players.values() if p.alive]
 
     def get_player(self, player_id):
+        """Look up a player by ID, returning None if absent."""
         return self.players.get(player_id)
 
     def find_player(self, player_id):
+        """Look up a target only if its ID is a string."""
         if not isinstance(player_id, str):
             return None
         return self.players.get(player_id)
@@ -222,6 +224,17 @@ class Game:
             raise GameError("INVALID_TARGET", "You cannot target yourself.")
         return target_player
 
+    def _validate_round(self, round_number):
+        """Reject invalid or outdated round numbers."""
+        if (
+            isinstance(round_number, bool)
+            or not isinstance(round_number, int)
+            or round_number != self.round
+        ):
+            raise GameError(
+                "INVALID_ROUND", "Round number does not match the current round."
+            )
+
     # --------------------------------------------------
     # Message builders
     # --------------------------------------------------
@@ -252,6 +265,7 @@ class Game:
         }
 
     def _set_phase(self, phase):
+        """Set the phase and advance the timer identifier."""
         self.phase = phase
         self.phase_id += 1
 
@@ -334,7 +348,7 @@ class Game:
 
     def remove_player(self, player_id):
         """
-       Handle a disconnected player.
+        Handle a disconnected player.
 
         Lobby: the player is removed and host moves on if needed.
         In game: a living player is eliminated, pending actions are
@@ -435,6 +449,7 @@ class Game:
     # --------------------------------------------------
 
     def _begin_night(self):
+        """Start a new round and prompt eligible living special roles."""
         self.round += 1
         self._set_phase(NIGHT)
         self.night_submissions = {}
@@ -452,6 +467,7 @@ class Game:
         return events
 
     def _prompt_message(self, player):
+        """Build a private action prompt with valid living targets."""
         action = ROLE_ACTIONS[player.role]
         targets = [
             p.player_id for p in self.living_players()
@@ -520,6 +536,7 @@ class Game:
         return events
 
     def _night_complete(self):
+        """Check whether all remaining eligible players have acted."""
         return all(
             pid in self.night_submissions
             for pid in self._night_eligible
@@ -575,6 +592,7 @@ class Game:
         ]
 
     def handle_chat(self, player_id, text, round_number):
+        """Validate and broadcast a living player’s discussion message."""
         player = self._require_player(player_id)
 
         if self.phase != DISCUSSION:
@@ -619,6 +637,7 @@ class Game:
         ]
 
     def submit_vote(self, player_id, target, round_number):
+        """Validate and record a vote, resolving voting when complete."""
         player = self._require_player(player_id)
 
         if self.phase != VOTING:
@@ -695,6 +714,7 @@ class Game:
     # --------------------------------------------------
 
     def _eliminate(self, player, reason):
+        """Mark a player eliminated and discard affected actions and votes."""
         player.alive = False
         player.elimination_reason = reason
         # Discard actions made by or targeting the eliminated player.

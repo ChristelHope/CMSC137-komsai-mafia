@@ -39,7 +39,6 @@ MAX_PLAYERS = 10
 
 class ProtocolError(ValueError):
     """Raised when a message violates the protocol."""
-    pass
 
 
 # ==================================================
@@ -82,7 +81,7 @@ def encode_message(message):
             allow_nan=False
         ).encode(ENCODING)
 
-    except (TypeError, ValueError, UnicodeError) as error:
+    except (TypeError, ValueError) as error:
         raise ProtocolError(
             "Unable to encode message."
         ) from error

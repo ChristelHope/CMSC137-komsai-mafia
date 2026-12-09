@@ -16,7 +16,6 @@ import threading
 import queue
 
 from protocol import (
-    DEFAULT_PORT,
     BUFFER_SIZE,
     encode_message,
     decode_message,
@@ -26,7 +25,16 @@ from protocol import (
 
 
 class GameClient:
+    """
+    Manage a player's TCP connection to the game server.
 
+    Handles outgoing messages, background message reception,
+    thread synchronization, and connection cleanup.
+
+    Received messages are placed in a thread-safe queue
+    for processing by the user interface.
+    """
+    
     # ==========================================
     # CLIENT INITIALIZATION
     # ==========================================
@@ -309,7 +317,3 @@ class GameClient:
                 "type": "LOCAL_DISCONNECTED"
             })
 
-# if __name__ == "__main__":
-#     client = GameClient()
-#     client.connect("127.0.0.1", 5000, "TestPlayer")
-#     print(client.incoming_messages.get(timeout=5))

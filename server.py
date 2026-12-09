@@ -3,7 +3,7 @@
 CMSC 137 - Laboratory Exercise 6
 HELL WEEK: Who Didn't Shower?
 
-Author: Tambolero
+Author: Tambolero, Marinelle Joan
 Module: Server-side Networking
 
 Responsible for managing client connections,
