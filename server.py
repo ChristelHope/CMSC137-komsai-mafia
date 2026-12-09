@@ -59,8 +59,6 @@ LISTEN_BACKLOG = 16
 MAX_OUTBOX = 500
 
 
-log = logging.getLogger("server")
-
 def make_error(code, message):
     return {"type": "ERROR", "code": code, "message": message}
 
@@ -205,7 +203,7 @@ class GameServer:
         self._timer_phase_id = -1
 
     # --------------------------------------------------
-    # TODO 1, 2 - create, bind, listen
+    # Create, Bind, Listen
     # --------------------------------------------------
 
     def start(self):
@@ -236,7 +234,7 @@ class GameServer:
         log.info("Listening on %s:%d", self.host, self.port)
 
     # --------------------------------------------------
-    # TODO 3 - accept clients, one thread each
+    # Accept clients, one thread each
     # --------------------------------------------------
 
     def _accept_loop(self):
@@ -312,7 +310,7 @@ class GameServer:
                     return
 
     # --------------------------------------------------
-    # TODO 4, 5 - registration and lobby limits
+    # Registration and lobby limits
     # --------------------------------------------------
 
     def _register(self, conn, message):
@@ -343,7 +341,7 @@ class GameServer:
         return True
 
     # --------------------------------------------------
-    # TODO 8 - validate and route incoming messages
+    # Validate and route incoming messages
     # --------------------------------------------------
 
     def _handle_message(self, conn, message):
@@ -385,7 +383,7 @@ class GameServer:
         return True
 
     def _route_to_game(self, player_id, message_type, message):
-        # TODO 9 - the identity always comes from the registered
+        # The identity always comes from the registered
         # connection (player_id), never from anything in the message.
         game = self.game
 
@@ -394,10 +392,8 @@ class GameServer:
             return game.start_game(player_id)
 
         if message_type == "CHAT":
-            if "message" not in message:
-                raise GameError("INVALID_MESSAGE", "Chat message is required.")
-            if "round" not in message:
-                raise GameError("INVALID_ROUND", "Round number is required.")
+            self._require_field(message, "message", "INVALID_MESSAGE", "Chat message is required.")
+            self._require_field(message, "round", "INVALID_ROUND", "Round number is required.")
             return game.handle_chat(
                 player_id,
                 message.get("message"),
@@ -405,10 +401,8 @@ class GameServer:
             )
 
         if message_type == "VOTE":
-            if "target" not in message:
-                raise GameError("INVALID_TARGET", "Vote target is required.")
-            if "round" not in message:
-                raise GameError("INVALID_ROUND", "Round number is required.")
+            self._require_field(message, "target", "INVALID_TARGET", "Vote target is required.")
+            self._require_field(message, "round", "INVALID_ROUND", "Round number is required.")
             return game.submit_vote(
                 player_id,
                 message.get("target"),
@@ -416,10 +410,8 @@ class GameServer:
             )
 
         if message_type == "NIGHT_ACTION":
-            if "target" not in message:
-                raise GameError("INVALID_TARGET", "Night target is required.")
-            if "round" not in message:
-                raise GameError("INVALID_ROUND", "Round number is required.")
+            self._require_field(message, "target", "INVALID_TARGET", "Night target is required.")
+            self._require_field(message, "round", "INVALID_ROUND", "Round number is required.")
             return game.submit_night_action(
                 player_id,
                 message.get("target"),
@@ -437,8 +429,13 @@ class GameServer:
             f"Unsupported message type: {message_type}",
         )
 
+    @staticmethod
+    def _require_field(message, field, code, text):
+        if field not in message:
+            raise GameError(code, text)
+
     # --------------------------------------------------
-    # TODO 6, 7 - public broadcast and private delivery
+    # Public broadcast and private delivery
     # --------------------------------------------------
 
     def _dispatch(self, events):
@@ -499,7 +496,7 @@ class GameServer:
             self._sync_timer()
 
     # --------------------------------------------------
-    # TODO 11 - disconnections and errors
+    # Disconnections and errors
     # --------------------------------------------------
 
     def _drop_client(self, conn):
@@ -534,7 +531,7 @@ class GameServer:
             log.info("All players left. Lobby reset.")
 
     # --------------------------------------------------
-    # TODO 12 - safe shutdown
+    # Safe shutdown
     # --------------------------------------------------
 
     def shutdown(self):
