@@ -3,7 +3,7 @@
 CMSC 137 - Laboratory Exercise 6
 HELL WEEK: Who Didn't Shower?
 
-Author: To be assigned (Member 3)
+Author: Mae Maricar R. Yap
 Module: Graphical User Interface
 
 Responsible for displaying game screens, player
@@ -16,106 +16,922 @@ References:
 - client.py
 """
 
-import tkinter as tk
-from tkinter import ttk, messagebox
 import queue
+import threading
+import time
+import tkinter as tk
+from tkinter import messagebox, ttk
 
 from client import GameClient
 from protocol import DEFAULT_PORT, LOCAL_HOST
 
 
 # ==================================================
-# 1. GUI DEVELOPMENT TASKS
+# 1. gui configuration
 # ==================================================
 
-# TODO 1: Create the main application window.
-
-# TODO 2: Create the connection screen.
-# Include server IP, port, username, and join button.
-
-# TODO 3: Create the multiplayer lobby.
-# Display connected players and host controls.
-
-# TODO 4: Create the private role assignment screen.
-
-# TODO 5: Create the nighttime game screen.
-
-# TODO 6: Create private interaction panels.
-# - Unshowered Student: select infection target.
-# - Safe Guard: select protection target.
-# - Hygiene Inspector: select investigation target.
-
-# TODO 7: Display private investigation results.
-
-# TODO 8: Create the public discussion and chat screen.
-
-# TODO 9: Create the voting screen.
-
-# TODO 10: Display phase information and countdown timers.
-
-# TODO 11: Handle eliminated players and spectator mode.
-
-# TODO 12: Create the game-over and results screen.
-
-# TODO 13: Process incoming server messages.
-# Use Tkinter after() to poll the client message queue.
-
-# TODO 14: Handle connection errors and disconnections.
-
-# TODO 15: Apply the game's visual theme and assets.
+WINDOW_TITLE = "HELL WEEK: Who Didn't Shower?"
+WINDOW_SIZE = "900x650"
+MINIMUM_PLAYERS = 5
+MAXIMUM_PLAYERS = 10
+CHAT_MAX_LENGTH = 300
 
 
 # ==================================================
-# 2. CLIENT INTEGRATION NOTES
+# 2. main application
 # ==================================================
 
-# Create a GameClient instance to handle networking.
+class MafiaGUI:
+    """Display the game and send player actions to the server."""
 
-# Use client.connect(host, port, username)
-# to establish a connection.
+    def __init__(self, root):
+        self.root = root
+        self.root.title(WINDOW_TITLE)
+        self.root.geometry(WINDOW_SIZE)
+        self.root.minsize(760, 540)
+        self.root.configure(bg="#f4f1ea")
 
-# Use client.send(message)
-# to submit player actions.
+        self.client = GameClient()
 
-# Use client.incoming_messages
-# to retrieve incoming server messages.
+        # track state received from the server
+        self.player_id = None
+        self.username = ""
+        self.players = []
+        self.host_id = None
+        self.role = None
+        self.phase = "LOBBY"
+        self.round_number = 0
+        self.alive = True
+        self.pending_action = None
+        self.action_targets = []
+        self.action_submitted = False
+        self.deadline = None
+        self.winner = None
+        self.results_players = []
 
-# Use client.disconnect()
-# when closing the application.
+        self._build_styles()
+        self._build_layout()
+        self._show_connection_screen()
 
-# Do not directly access the client's socket.
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.root.after(100, self._poll_server_messages)
 
-# Do not update Tkinter widgets from the
-# client's background receiving thread.
+    # ==================================================
+    # 3. window and layout
+    # ==================================================
 
-# The server is authoritative for game state,
-# player permissions, timers, and game outcomes.
+    def _build_styles(self):
+        style = ttk.Style()
 
+        try:
+            style.theme_use("clam")
+        except tk.TclError:
+            pass
 
-# ==================================================
-# 3. APPLICATION ENTRY POINT
-# ==================================================
+        style.configure(
+            "Title.TLabel",
+            font=("Arial", 22, "bold"),
+            background="#f4f1ea",
+            foreground="#35291f",
+        )
+        style.configure(
+            "Subtitle.TLabel",
+            font=("Arial", 11),
+            background="#f4f1ea",
+            foreground="#67594d",
+        )
+        style.configure(
+            "Card.TFrame",
+            background="#fffdf8",
+            relief="solid",
+            borderwidth=1,
+        )
+        style.configure(
+            "Card.TLabel",
+            background="#fffdf8",
+            foreground="#35291f",
+            font=("Arial", 10),
+        )
+        style.configure(
+            "CardHeading.TLabel",
+            background="#fffdf8",
+            foreground="#35291f",
+            font=("Arial", 13, "bold"),
+        )
+        style.configure(
+            "Primary.TButton",
+            font=("Arial", 11, "bold"),
+            padding=(12, 8),
+        )
+
+    def _build_layout(self):
+        self.container = ttk.Frame(self.root, padding=22)
+        self.container.pack(fill="both", expand=True)
+
+        header = ttk.Frame(self.container)
+        header.pack(fill="x", pady=(0, 18))
+
+        ttk.Label(
+            header,
+            text="HELL WEEK",
+            style="Title.TLabel",
+        ).pack(anchor="w")
+
+        ttk.Label(
+            header,
+            text="Who Didn't Shower?",
+            style="Subtitle.TLabel",
+        ).pack(anchor="w")
+
+        self.content = ttk.Frame(self.container)
+        self.content.pack(fill="both", expand=True)
+
+        self.status_var = tk.StringVar()
+        ttk.Label(
+            self.container,
+            textvariable=self.status_var,
+            wraplength=850,
+        ).pack(fill="x", pady=(12, 0))
+
+    def _clear_content(self):
+        for widget in self.content.winfo_children():
+            widget.destroy()
+
+    def _create_card(self, parent, title):
+        card = ttk.Frame(parent, padding=16, style="Card.TFrame")
+        ttk.Label(
+            card,
+            text=title,
+            style="CardHeading.TLabel",
+        ).pack(anchor="w", pady=(0, 10))
+        return card
+
+    # ==================================================
+    # 4. connection screen
+    # ==================================================
+
+    def _show_connection_screen(self):
+        self._clear_content()
+
+        card = self._create_card(self.content, "Join a game")
+        card.pack(anchor="n", fill="x", padx=90, pady=35)
+
+        self.host_var = tk.StringVar(value=LOCAL_HOST)
+        self.port_var = tk.StringVar(value=str(DEFAULT_PORT))
+        self.username_var = tk.StringVar()
+
+        fields = [
+            ("Server IP address", self.host_var),
+            ("Port", self.port_var),
+            ("Your username", self.username_var),
+        ]
+
+        for label, variable in fields:
+            ttk.Label(
+                card,
+                text=label,
+                style="Card.TLabel",
+            ).pack(anchor="w", pady=(8, 3))
+
+            entry = ttk.Entry(card, textvariable=variable)
+            entry.pack(fill="x")
+
+            if label == "Your username":
+                entry.focus_set()
+
+        self.join_button = ttk.Button(
+            card,
+            text="Join Lobby",
+            style="Primary.TButton",
+            command=self._connect,
+        )
+        self.join_button.pack(anchor="e", pady=(18, 0))
+
+        self.root.bind("<Return>", lambda _event: self._connect())
+        self.status_var.set("Enter the server address and a username to join.")
+
+    def _connect(self):
+        if self.client.is_connected:
+            return
+
+        host = self.host_var.get().strip()
+        username = self.username_var.get().strip()
+
+        try:
+            port = int(self.port_var.get().strip())
+            if not 1 <= port <= 65535:
+                raise ValueError
+        except ValueError:
+            messagebox.showerror(
+                "Invalid port",
+                "Enter a port number from 1 to 65535.",
+            )
+            return
+
+        if not host:
+            messagebox.showerror(
+                "Missing server address",
+                "Enter the server IP address.",
+            )
+            return
+
+        if not username:
+            messagebox.showerror(
+                "Missing username",
+                "Enter a username.",
+            )
+            return
+
+        self.username = username
+        self.join_button.configure(state="disabled")
+        self.status_var.set("Connecting to the server…")
+
+        # connect in the background so the window stays responsive
+        threading.Thread(
+            target=self._connect_in_background,
+            args=(host, port, username),
+            daemon=True,
+        ).start()
+
+    def _connect_in_background(self, host, port, username):
+        try:
+            self.client.connect(host, port, username)
+        except Exception as error:
+            self.root.after(
+                0,
+                lambda message=str(error): self._connection_failed(message),
+            )
+
+    def _connection_failed(self, message):
+        if not self.root.winfo_exists():
+            return
+
+        self.join_button.configure(state="normal")
+        self.status_var.set("Could not connect to the server.")
+        messagebox.showerror("Connection failed", message)
+
+    # ==================================================
+    # 5. lobby screen
+    # ==================================================
+
+    def _show_lobby(self):
+        self._clear_content()
+
+        top = ttk.Frame(self.content)
+        top.pack(fill="x")
+
+        ttk.Label(
+            top,
+            text="Waiting Lobby",
+            style="CardHeading.TLabel",
+        ).pack(side="left")
+
+        self.lobby_count_var = tk.StringVar()
+        ttk.Label(
+            top,
+            textvariable=self.lobby_count_var,
+        ).pack(side="right")
+
+        columns = ttk.Frame(self.content)
+        columns.pack(fill="both", expand=True, pady=(14, 0))
+
+        players_card = self._create_card(columns, "Players")
+        players_card.pack(side="left", fill="both", expand=True, padx=(0, 8))
+
+        self.player_listbox = tk.Listbox(
+            players_card,
+            height=12,
+            font=("Arial", 11),
+            borderwidth=0,
+            highlightthickness=0,
+            bg="#fffdf8",
+        )
+        self.player_listbox.pack(fill="both", expand=True)
+
+        info_card = self._create_card(columns, "How to play")
+        info_card.pack(side="left", fill="both", expand=True, padx=(8, 0))
+
+        ttk.Label(
+            info_card,
+            text=(
+                f"At least {MINIMUM_PLAYERS} players are needed. "
+                "The host can start once enough players have joined.\n\n"
+                "Keep your assigned role private. Special roles receive "
+                "a private prompt when it is time to act."
+            ),
+            wraplength=300,
+            justify="left",
+            style="Card.TLabel",
+        ).pack(anchor="nw")
+
+        self.start_button = ttk.Button(
+            info_card,
+            text="Start Game",
+            style="Primary.TButton",
+            command=self._start_game,
+        )
+        self.start_button.pack(anchor="e", pady=(18, 0))
+
+        self._refresh_player_list()
+        self._update_host_controls()
+
+    def _refresh_player_list(self):
+        if not hasattr(self, "player_listbox"):
+            return
+
+        self.player_listbox.delete(0, tk.END)
+
+        for player in self.players:
+            name = player.get("username", "Unknown")
+            details = []
+
+            if player.get("id") == self.host_id:
+                details.append("Host")
+            if not player.get("connected", True):
+                details.append("Disconnected")
+            elif not player.get("alive", True):
+                details.append("Eliminated")
+
+            suffix = f" ({', '.join(details)})" if details else ""
+            self.player_listbox.insert(tk.END, name + suffix)
+
+        count = sum(
+            1 for player in self.players
+            if player.get("connected", True)
+        )
+        self.lobby_count_var.set(f"{count} / {MAXIMUM_PLAYERS} players")
+
+    def _update_host_controls(self):
+        if not hasattr(self, "start_button"):
+            return
+
+        am_host = self.player_id is not None and self.player_id == self.host_id
+        connected_count = sum(
+            1 for player in self.players
+            if player.get("connected", True)
+        )
+
+        if am_host:
+            enough_players = connected_count >= MINIMUM_PLAYERS
+            self.start_button.configure(
+                state="normal" if enough_players else "disabled",
+                text=(
+                    "Start Game" if enough_players
+                    else f"Need {MINIMUM_PLAYERS - connected_count} more player(s)"
+                ),
+            )
+        else:
+            self.start_button.configure(
+                text="Waiting for host",
+                state="disabled",
+            )
+
+    def _start_game(self):
+        self._send({"type": "START_GAME"})
+
+    # ==================================================
+    # 6. game screen and phase panels
+    # ==================================================
+
+    def _show_game_screen(self):
+        self._clear_content()
+
+        top = ttk.Frame(self.content)
+        top.pack(fill="x", pady=(0, 12))
+
+        self.phase_var = tk.StringVar()
+        ttk.Label(
+            top,
+            textvariable=self.phase_var,
+            style="CardHeading.TLabel",
+        ).pack(side="left")
+
+        self.timer_var = tk.StringVar()
+        ttk.Label(
+            top,
+            textvariable=self.timer_var,
+            style="CardHeading.TLabel",
+        ).pack(side="right")
+
+        columns = ttk.Frame(self.content)
+        columns.pack(fill="both", expand=True)
+
+        self.game_panel = self._create_card(columns, "Game")
+        self.game_panel.pack(side="left", fill="both", expand=True, padx=(0, 8))
+
+        side = ttk.Frame(columns)
+        side.pack(side="left", fill="both", expand=True, padx=(8, 0))
+
+        players_card = self._create_card(side, "Players")
+        players_card.pack(fill="both", expand=True)
+
+        self.game_player_listbox = tk.Listbox(
+            players_card,
+            height=8,
+            font=("Arial", 10),
+            borderwidth=0,
+            highlightthickness=0,
+            bg="#fffdf8",
+        )
+        self.game_player_listbox.pack(fill="both", expand=True)
+
+        chat_card = self._create_card(side, "Discussion")
+        chat_card.pack(fill="both", expand=True, pady=(12, 0))
+
+        self.chat_log = tk.Text(
+            chat_card,
+            height=9,
+            wrap="word",
+            state="disabled",
+            font=("Arial", 10),
+            bg="#fffdf8",
+            borderwidth=0,
+        )
+        self.chat_log.pack(fill="both", expand=True)
+
+        chat_controls = ttk.Frame(chat_card)
+        chat_controls.pack(fill="x", pady=(8, 0))
+
+        self.chat_var = tk.StringVar()
+        self.chat_entry = ttk.Entry(chat_controls, textvariable=self.chat_var)
+        self.chat_entry.pack(side="left", fill="x", expand=True)
+        self.chat_entry.bind("<Return>", lambda _event: self._send_chat())
+
+        self.chat_button = ttk.Button(
+            chat_controls,
+            text="Send",
+            command=self._send_chat,
+        )
+        self.chat_button.pack(side="left", padx=(6, 0))
+
+        self._refresh_game_players()
+        self._render_phase_panel()
+
+    def _render_phase_panel(self):
+        if not hasattr(self, "game_panel"):
+            return
+
+        # remove the controls from the previous phase
+        children = self.game_panel.winfo_children()
+        for widget in children[1:]:
+            widget.destroy()
+
+        if self.phase_var.get() == "":
+            self.phase_var.set(
+                f"Round {self.round_number} — {self.phase.title()}"
+            )
+
+        if self.role:
+            role_name = self.role.replace("_", " ").title()
+            ttk.Label(
+                self.game_panel,
+                text=f"Your role: {role_name}",
+                style="Card.TLabel",
+                font=("Arial", 12, "bold"),
+            ).pack(anchor="w", pady=(0, 12))
+
+        if not self.alive:
+            ttk.Label(
+                self.game_panel,
+                text=(
+                    "You have been eliminated. You can watch the game, "
+                    "but you cannot act or chat."
+                ),
+                wraplength=340,
+                style="Card.TLabel",
+            ).pack(anchor="w")
+            self._update_chat_controls()
+            return
+
+        if self.phase == "NIGHT":
+            self._render_night_panel()
+        elif self.phase == "DISCUSSION":
+            ttk.Label(
+                self.game_panel,
+                text="Discuss who you think is the Unshowered Student.",
+                wraplength=340,
+                style="Card.TLabel",
+            ).pack(anchor="w")
+        elif self.phase == "VOTING":
+            self._render_vote_panel()
+        elif self.phase == "GAME_OVER":
+            self._render_results_panel()
+
+        self._update_chat_controls()
+
+    def _render_night_panel(self):
+        action_instructions = {
+            "INFECT": "Choose someone to infect.",
+            "PROTECT": "Choose someone to protect.",
+            "INVESTIGATE": "Choose someone to investigate.",
+        }
+
+        if not self.pending_action:
+            ttk.Label(
+                self.game_panel,
+                text=(
+                    "It is night. Wait for your private action prompt "
+                    "or for the server to finish the other players' actions."
+                ),
+                wraplength=340,
+                style="Card.TLabel",
+            ).pack(anchor="w")
+            return
+
+        ttk.Label(
+            self.game_panel,
+            text=action_instructions.get(
+                self.pending_action,
+                "Choose a target.",
+            ),
+            wraplength=340,
+            style="Card.TLabel",
+        ).pack(anchor="w", pady=(0, 10))
+
+        choices = self._target_players(self.action_targets)
+        if not choices:
+            ttk.Label(
+                self.game_panel,
+                text="There are no valid targets available.",
+                style="Card.TLabel",
+            ).pack(anchor="w")
+            return
+
+        self.target_var = tk.StringVar()
+        labels = [f"{p['username']} ({p['id']})" for p in choices]
+        self.target_by_label = {
+            f"{p['username']} ({p['id']})": p["id"]
+            for p in choices
+        }
+
+        self.target_combo = ttk.Combobox(
+            self.game_panel,
+            textvariable=self.target_var,
+            state="readonly",
+            values=labels,
+        )
+        self.target_combo.pack(fill="x", pady=(0, 10))
+
+        self.action_button = ttk.Button(
+            self.game_panel,
+            text="Submit Action",
+            style="Primary.TButton",
+            command=self._submit_night_action,
+            state="disabled" if self.action_submitted else "normal",
+        )
+        self.action_button.pack(anchor="e")
+
+    def _submit_night_action(self):
+        target_id = self.target_by_label.get(self.target_var.get())
+
+        if not target_id:
+            messagebox.showinfo("Choose a target", "Select a player first.")
+            return
+
+        self._send({
+            "type": "NIGHT_ACTION",
+            "target": target_id,
+            "round": self.round_number,
+        })
+
+    def _render_vote_panel(self):
+        ttk.Label(
+            self.game_panel,
+            text="Vote for a living player. You cannot vote for yourself.",
+            wraplength=340,
+            style="Card.TLabel",
+        ).pack(anchor="w", pady=(0, 10))
+
+        choices = [
+            player for player in self._target_players()
+            if player.get("id") != self.player_id
+        ]
+
+        if not choices:
+            ttk.Label(
+                self.game_panel,
+                text="There are no valid players to vote for.",
+                style="Card.TLabel",
+            ).pack(anchor="w")
+            return
+
+        self.target_var = tk.StringVar()
+        labels = [f"{p['username']} ({p['id']})" for p in choices]
+        self.target_by_label = {
+            f"{p['username']} ({p['id']})": p["id"]
+            for p in choices
+        }
+
+        self.target_combo = ttk.Combobox(
+            self.game_panel,
+            textvariable=self.target_var,
+            state="readonly",
+            values=labels,
+        )
+        self.target_combo.pack(fill="x", pady=(0, 10))
+
+        self.vote_button = ttk.Button(
+            self.game_panel,
+            text="Cast Vote",
+            style="Primary.TButton",
+            command=self._submit_vote,
+            state="disabled" if self.action_submitted else "normal",
+        )
+        self.vote_button.pack(anchor="e")
+
+    def _submit_vote(self):
+        target_id = self.target_by_label.get(self.target_var.get())
+
+        if not target_id:
+            messagebox.showinfo("Choose a player", "Select someone to vote for.")
+            return
+
+        self._send({
+            "type": "VOTE",
+            "target": target_id,
+            "round": self.round_number,
+        })
+
+    def _render_results_panel(self):
+        title = "Game Over"
+        if self.winner:
+            title += f" — {self.winner.title()} win"
+
+        ttk.Label(
+            self.game_panel,
+            text=title,
+            style="Card.TLabel",
+            font=("Arial", 14, "bold"),
+        ).pack(anchor="w", pady=(0, 10))
+
+        for player in self.results_players:
+            role = player.get("role", "Unknown").replace("_", " ").title()
+            state = "alive" if player.get("alive") else "eliminated"
+            ttk.Label(
+                self.game_panel,
+                text=f"{player.get('username', 'Unknown')} — {role} ({state})",
+                style="Card.TLabel",
+            ).pack(anchor="w")
+
+        if not self.results_players:
+            ttk.Label(
+                self.game_panel,
+                text="The server did not provide final player results.",
+                wraplength=340,
+                style="Card.TLabel",
+            ).pack(anchor="w")
+
+    # ==================================================
+    # 7. server message handling
+    # ==================================================
+
+    def _poll_server_messages(self):
+        try:
+            while True:
+                message = self.client.incoming_messages.get_nowait()
+                self._handle_server_message(message)
+        except queue.Empty:
+            pass
+
+        self._update_timer()
+        self.root.after(100, self._poll_server_messages)
+
+    def _handle_server_message(self, message):
+        message_type = message.get("type")
+
+        if message_type == "WELCOME":
+            self.player_id = message.get("player_id")
+            self._show_lobby()
+            self.status_var.set(f"Connected as {self.username}.")
+
+        elif message_type == "PLAYER_LIST":
+            self.players = message.get("players", [])
+            self.host_id = message.get("host_id")
+
+            if self.phase == "LOBBY":
+                self._refresh_player_list()
+                self._update_host_controls()
+            elif hasattr(self, "game_player_listbox"):
+                self._refresh_game_players()
+
+        elif message_type == "ROLE":
+            self.role = message.get("role")
+            self.pending_action = None
+            self.action_submitted = False
+            self.status_var.set("Your private role has been assigned.")
+            self._render_phase_panel()
+
+        elif message_type == "PHASE":
+            self.phase = message.get("phase", self.phase)
+            self.round_number = message.get("round", self.round_number)
+
+            duration = message.get("duration")
+            self.deadline = (
+                time.monotonic() + duration
+                if isinstance(duration, (int, float))
+                else None
+            )
+
+            self.action_submitted = False
+            self.pending_action = None
+
+            if self.phase != "LOBBY":
+                if not hasattr(self, "game_panel"):
+                    self._show_game_screen()
+                self.phase_var.set(
+                    f"Round {self.round_number} — {self.phase.title()}"
+                )
+                self._render_phase_panel()
+
+            self.status_var.set(
+                f"Round {self.round_number} — {self.phase.title()} phase."
+            )
+
+        elif message_type == "PRIVATE_PROMPT":
+            self.pending_action = message.get("action")
+            self.action_targets = message.get("targets", [])
+            self.round_number = message.get("round", self.round_number)
+            self.action_submitted = False
+            self._render_phase_panel()
+
+        elif message_type == "INVESTIGATION_RESULT":
+            target_id = message.get("target")
+            target = next(
+                (p for p in self.players if p.get("id") == target_id),
+                None,
+            )
+            target_name = target.get("username", target_id) if target else target_id
+
+            if message.get("is_unshowered"):
+                result = "is the Unshowered Student"
+            else:
+                result = "is not the Unshowered Student"
+
+            self._append_chat(f"Private result: {target_name} {result}.")
+
+        elif message_type == "ACTION_ACK":
+            self.action_submitted = True
+            self._render_phase_panel()
+            self.status_var.set("The server accepted your action.")
+
+        elif message_type == "CHAT":
+            self._append_chat(
+                f"{message.get('username', 'Player')}: "
+                f"{message.get('message', '')}"
+            )
+
+        elif message_type == "ANNOUNCEMENT":
+            self._append_chat(f"— {message.get('message', '')} —")
+
+        elif message_type == "ELIMINATED":
+            if message.get("player_id") == self.player_id:
+                self.alive = False
+                self.pending_action = None
+                self.status_var.set("You have been eliminated.")
+                self._render_phase_panel()
+            else:
+                self._append_chat("A player has been eliminated.")
+
+        elif message_type == "GAME_OVER":
+            self.phase = "GAME_OVER"
+            self.winner = message.get("winner")
+            self.results_players = message.get("players", [])
+            self._render_phase_panel()
+            self.status_var.set("The game has ended.")
+
+        elif message_type == "ERROR":
+            self.action_submitted = False
+            self._render_phase_panel()
+            self.status_var.set(message.get("message", "The server reported an error."))
+
+        elif message_type == "LOCAL_ERROR":
+            self.status_var.set(message.get("message", "Connection error."))
+
+        elif message_type == "LOCAL_DISCONNECTED":
+            self.status_var.set("Disconnected from the server.")
+            messagebox.showinfo(
+                "Disconnected",
+                "The connection to the server has ended.",
+            )
+
+        if hasattr(self, "game_player_listbox"):
+            self._refresh_game_players()
+        self._update_chat_controls()
+
+    # ==================================================
+    # 8. player, chat, and timer helpers
+    # ==================================================
+
+    def _target_players(self, allowed_ids=None):
+        allowed = set(allowed_ids) if allowed_ids is not None else None
+
+        return [
+            player for player in self.players
+            if player.get("connected", True)
+            and player.get("alive", True)
+            and (allowed is None or player.get("id") in allowed)
+        ]
+
+    def _refresh_game_players(self):
+        if not hasattr(self, "game_player_listbox"):
+            return
+
+        self.game_player_listbox.delete(0, tk.END)
+
+        for player in self.players:
+            name = player.get("username", "Unknown")
+            details = []
+
+            if player.get("id") == self.player_id:
+                details.append("you")
+            if not player.get("connected", True):
+                details.append("disconnected")
+            elif not player.get("alive", True):
+                details.append("eliminated")
+
+            suffix = f" ({', '.join(details)})" if details else ""
+            self.game_player_listbox.insert(tk.END, name + suffix)
+
+    def _append_chat(self, text):
+        if not hasattr(self, "chat_log"):
+            self.status_var.set(text)
+            return
+
+        self.chat_log.configure(state="normal")
+        self.chat_log.insert(tk.END, text + "\n")
+        self.chat_log.see(tk.END)
+        self.chat_log.configure(state="disabled")
+
+    def _update_chat_controls(self):
+        if not hasattr(self, "chat_entry"):
+            return
+
+        enabled = (
+            self.phase == "DISCUSSION"
+            and self.alive
+            and self.client.is_connected
+        )
+        state = "normal" if enabled else "disabled"
+
+        self.chat_entry.configure(state=state)
+        self.chat_button.configure(state=state)
+
+    def _send_chat(self):
+        text = self.chat_var.get().strip()
+
+        if not text:
+            return
+
+        if len(text) > CHAT_MAX_LENGTH:
+            messagebox.showwarning(
+                "Message too long",
+                f"Chat messages must be {CHAT_MAX_LENGTH} characters or fewer.",
+            )
+            return
+
+        self._send({
+            "type": "CHAT",
+            "message": text,
+            "round": self.round_number,
+        })
+        self.chat_var.set("")
+
+    def _send(self, message):
+        try:
+            self.client.send(message)
+        except (ConnectionError, OSError, ValueError) as error:
+            self.status_var.set(str(error))
+            messagebox.showerror("Could not send", str(error))
+
+    def _update_timer(self):
+        if not hasattr(self, "timer_var"):
+            return
+
+        if self.deadline is None:
+            self.timer_var.set("")
+            return
+
+        remaining = max(0, int(self.deadline - time.monotonic() + 0.99))
+        self.timer_var.set(f"Time remaining: {remaining}s")
+
+    # ==================================================
+    # 9. shutdown and entry point
+    # ==================================================
+
+    def _on_close(self):
+        try:
+            self.client.disconnect()
+        except Exception:
+            pass
+
+        self.root.destroy()
+
 
 def main():
-    """Launch the initial GUI window."""
+    """Launch the game interface."""
 
     root = tk.Tk()
-    root.title("HELL WEEK: Who Didn't Shower?")
-    root.geometry("800x600")
-
-    label = ttk.Label(
-        root,
-        text="HELL WEEK: Who Didn't Shower?",
-        font=("Arial", 20, "bold")
-    )
-    label.pack(pady=30)
-
-    status = ttk.Label(
-        root,
-        text="GUI implementation is pending."
-    )
-    status.pack(pady=10)
-
+    MafiaGUI(root)
     root.mainloop()
 
 
