@@ -297,16 +297,27 @@ class Game:
 
     def add_player(self, username):
         """
-        Register a player in the lobby.
+        Register a player in the lobby or between finished games.
 
-        Returns (player, events). Raises GameError if the game already
-        started, the lobby is full, or the username is invalid / taken.
+        Returns (player, events). Raises GameError if a game is in
+        progress, the lobby is full, or the username is invalid / taken.
         """
-        if self.phase != LOBBY:
+        final_results = None
+        if self.phase == GAME_OVER:
+            final_results = {"type": "GAME_OVER"}
+            final_results.update(self.get_results())
+
+        if self.phase not in (LOBBY, GAME_OVER):
             raise GameError(
                 "GAME_ALREADY_STARTED",
                 "A game is already in progress. Please try again later.",
             )
+
+        if self.phase == GAME_OVER:
+            self.players = {
+                pid: p for pid, p in self.players.items() if p.connected
+            }
+
         if len(self.players) >= MAX_PLAYERS:
             raise GameError(
                 "LOBBY_FULL",
@@ -334,10 +345,19 @@ class Game:
                 "type": "WELCOME",
                 "player_id": player.player_id,
             }),
-            _to_all(self._phase_message()),
             _to_all(self._player_list_message()),
             _to_all(_announcement(f"{player.username} joined the lobby.")),
         ]
+        if self.phase == LOBBY:
+            events.insert(1, _to_all(self._phase_message()))
+        else:
+            events.extend([
+                _to_player(player.player_id, self._phase_message()),
+                _to_player(player.player_id, final_results),
+            ])
+            if not player.is_host:
+                self.restart_ready.add(player.player_id)
+            events.append(_to_all(self._restart_status_message()))
         return player, events
 
     def _assign_host(self):
@@ -450,6 +470,10 @@ class Game:
     def start_game(self, player_id):
         """Host starts the game: assign roles and begin round 1."""
         player = self._require_player(player_id)
+
+        # A host who joined after the last game uses Start Game.
+        if self.phase == GAME_OVER:
+            return self.restart_game(player_id)
 
         if self.phase != LOBBY:
             raise GameError(

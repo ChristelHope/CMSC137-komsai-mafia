@@ -1134,6 +1134,10 @@ class MafiaGUI:
 
         elif message_type == "LOCAL_DISCONNECTED":
             self.status_var.set("Disconnected from the server.")
+            
+            # join was rejected: allow another try
+            if self.player_id is None:
+                self.join_button.configure(state="normal")
             messagebox.showinfo(
                 "Disconnected",
                 "The connection to the server has ended.",

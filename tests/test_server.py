@@ -17,6 +17,7 @@ import time
 
 from server import GameServer
 from client import GameClient
+from game_logic import TEAM_STUDENTS
 
 from protocol import (
     LOCAL_HOST,
@@ -279,6 +280,26 @@ class TestServerNetworking(unittest.TestCase):
             extra_client,
             "LOBBY_FULL"
         )
+
+    def test_late_joiner_receives_game_over_and_waits_for_host(self):
+        self.create_lobby()
+
+        with self.server.lock:
+            events = self.server.game._end_game(TEAM_STUDENTS)
+            self.server._dispatch(events)
+
+        newcomer, player_id = self.register_client("LatePlayer")
+        phase = self.wait_for_message(
+            newcomer,
+            "PHASE",
+            predicate=lambda message: message["phase"] == "GAME_OVER",
+        )
+        results = self.wait_for_message(newcomer, "GAME_OVER")
+        restart_status = self.wait_for_message(newcomer, "RESTART_STATUS")
+
+        self.assertEqual(phase["phase"], "GAME_OVER")
+        self.assertEqual(len(results["players"]), MIN_PLAYERS)
+        self.assertIn(player_id, restart_status["ready_player_ids"])
 
     # ==========================================
     # LOBBY BROADCASTS AND HOST PERMISSIONS

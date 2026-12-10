@@ -188,6 +188,39 @@ class TestGameLogic(unittest.TestCase):
             "LatePlayer"
         )
 
+    def test_player_joining_after_game_over_waits_for_host_restart(self):
+        players, _ = self.start_match()
+        self.game._end_game(TEAM_STUDENTS)
+
+        newcomer, events = self.game.add_player("LatePlayer")
+
+        newcomer_messages = [
+            message
+            for recipient, message in events
+            if recipient == newcomer.player_id
+        ]
+        phase = next(
+            message for message in newcomer_messages
+            if message["type"] == "PHASE"
+        )
+        results = next(
+            message for message in newcomer_messages
+            if message["type"] == "GAME_OVER"
+        )
+        restart_status = next(
+            message for recipient, message in events
+            if message["type"] == "RESTART_STATUS"
+        )
+
+        self.assertEqual(self.game.phase, GAME_OVER)
+        self.assertEqual(phase["phase"], GAME_OVER)
+        self.assertEqual(
+            {player["id"] for player in results["players"]},
+            {player.player_id for player in players},
+        )
+        self.assertIn(newcomer.player_id, self.game.restart_ready)
+        self.assertIn(newcomer.player_id, restart_status["ready_player_ids"])
+
     # ==========================================
     # ROLE ASSIGNMENT AND CONFIDENTIALITY
     # ==========================================
