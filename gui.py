@@ -49,7 +49,7 @@ class MafiaGUI:
         self.root.title(WINDOW_TITLE)
         self.root.geometry(WINDOW_SIZE)
         self.root.minsize(760, 540)
-        self.root.configure(bg="#f4f1ea")
+        self.root.configure(bg="#171718")
 
         self.client = GameClient()
 
@@ -88,40 +88,127 @@ class MafiaGUI:
         except tk.TclError:
             pass
 
+        # Dark charcoal surfaces with a vivid red accent for a game-night feel.
+        self.colors = {
+            "background": "#17181b",
+            "surface": "#24252b",
+            "input": "#303137",
+            "ink": "#f1f1f3",
+            "muted": "#a7a7b0",
+            "accent": "#d74654",
+            "accent_active": "#b93243",
+            "selection": "#4b2932",
+            "border": "#49373d",
+        }
+        self.root.configure(bg=self.colors["background"])
+        style.configure("TFrame", background=self.colors["background"])
+        style.configure(
+            "TLabel",
+            background=self.colors["background"],
+            foreground=self.colors["ink"],
+            font=("Arial", 10),
+        )
+        style.configure(
+            "TButton",
+            font=("Arial", 10, "bold"),
+            padding=(10, 7),
+            background=self.colors["surface"],
+            foreground=self.colors["ink"],
+            bordercolor=self.colors["border"],
+        )
+        style.map(
+            "TButton",
+            background=[("active", self.colors["selection"]), ("disabled", self.colors["background"])],
+            foreground=[("disabled", self.colors["muted"])],
+        )
+        style.configure(
+            "TEntry",
+            padding=(8, 7),
+            fieldbackground=self.colors["input"],
+            foreground=self.colors["ink"],
+            bordercolor=self.colors["border"],
+            lightcolor=self.colors["border"],
+            darkcolor=self.colors["border"],
+            insertcolor=self.colors["ink"],
+        )
+        style.configure(
+            "TCombobox",
+            padding=(8, 6),
+            fieldbackground=self.colors["input"],
+            foreground=self.colors["ink"],
+            bordercolor=self.colors["border"],
+            lightcolor=self.colors["border"],
+            darkcolor=self.colors["border"],
+            arrowcolor=self.colors["accent"],
+        )
+        style.map(
+            "TEntry",
+            bordercolor=[("focus", self.colors["accent"]), ("!focus", self.colors["border"])],
+            lightcolor=[("focus", self.colors["accent"]), ("!focus", self.colors["border"])],
+            darkcolor=[("focus", self.colors["accent"]), ("!focus", self.colors["border"])],
+        )
+        style.map(
+            "TCombobox",
+            fieldbackground=[("readonly", self.colors["input"])],
+            selectbackground=[("readonly", self.colors["selection"])],
+            selectforeground=[("readonly", self.colors["ink"])],
+        )
         style.configure(
             "Title.TLabel",
-            font=("Arial", 22, "bold"),
-            background="#f4f1ea",
-            foreground="#35291f",
+            font=("Arial", 24, "bold"),
+            background=self.colors["background"],
+            foreground=self.colors["ink"],
         )
         style.configure(
             "Subtitle.TLabel",
             font=("Arial", 11),
-            background="#f4f1ea",
-            foreground="#67594d",
+            background=self.colors["background"],
+            foreground=self.colors["muted"],
         )
         style.configure(
             "Card.TFrame",
-            background="#fffdf8",
+            background=self.colors["surface"],
             relief="solid",
             borderwidth=1,
+            bordercolor=self.colors["border"],
+            lightcolor=self.colors["border"],
+            darkcolor=self.colors["border"],
         )
         style.configure(
+            "ConnectionCard.TFrame",
+            background=self.colors["surface"],
+            relief="flat",
+            borderwidth=0,
+        )
+        style.configure("Accent.TFrame", background=self.colors["accent"])
+        style.configure(
             "Card.TLabel",
-            background="#fffdf8",
-            foreground="#35291f",
+            background=self.colors["surface"],
+            foreground=self.colors["ink"],
             font=("Arial", 10),
         )
         style.configure(
             "CardHeading.TLabel",
-            background="#fffdf8",
-            foreground="#35291f",
+            background=self.colors["surface"],
+            foreground=self.colors["ink"],
             font=("Arial", 13, "bold"),
         )
         style.configure(
             "Primary.TButton",
-            font=("Arial", 11, "bold"),
+            font=("Arial", 10, "bold"),
             padding=(12, 8),
+            background=self.colors["accent"],
+            foreground=self.colors["ink"],
+            bordercolor=self.colors["accent"],
+            lightcolor=self.colors["accent"],
+            darkcolor=self.colors["accent"],
+            relief="flat",
+            borderwidth=0,
+        )
+        style.map(
+            "Primary.TButton",
+            background=[("active", self.colors["accent_active"]), ("disabled", self.colors["border"])],
+            foreground=[("disabled", self.colors["muted"])],
         )
 
     def _build_layout(self):
@@ -166,6 +253,54 @@ class MafiaGUI:
         ).pack(anchor="w", pady=(0, 10))
         return card
 
+    def _create_rounded_card(self, parent, title):
+        radius = 20
+        shell = tk.Canvas(
+            parent,
+            bg=self.colors["background"],
+            highlightthickness=0,
+            borderwidth=0,
+        )
+        card = ttk.Frame(
+            shell,
+            padding=20,
+            style="ConnectionCard.TFrame",
+        )
+        window_id = shell.create_window(radius, radius, window=card, anchor="nw")
+
+        def redraw(event):
+            width = max(event.width, 1)
+            height = max(event.height, 1)
+            corner = min(radius, width // 2, height // 2)
+            points = (
+                corner, 0, width - corner, 0, width, 0,
+                width, corner, width, height - corner, width, height,
+                width - corner, height, corner, height, 0, height,
+                0, height - corner, 0, corner, 0, 0,
+            )
+            shell.delete("rounded-card")
+            shell.create_polygon(
+                points,
+                smooth=True,
+                splinesteps=20,
+                fill=self.colors["surface"],
+                outline=self.colors["border"],
+                width=1,
+                tags="rounded-card",
+            )
+            shell.tag_lower("rounded-card")
+            shell.coords(window_id, corner, corner)
+            shell.itemconfigure(window_id, width=max(width - 2 * corner, 1))
+
+        shell.bind("<Configure>", redraw)
+        ttk.Label(
+            card,
+            text=title,
+            style="CardHeading.TLabel",
+        ).pack(anchor="w", pady=(0, 12))
+        ttk.Frame(card, height=2, style="Accent.TFrame").pack(fill="x", pady=(0, 6))
+        return shell, card, radius
+
     # ==================================================
     # 4. connection screen
     # ==================================================
@@ -173,8 +308,11 @@ class MafiaGUI:
     def _show_connection_screen(self):
         self._clear_content()
 
-        card = self._create_card(self.content, "Join a game")
-        card.pack(anchor="n", fill="x", padx=90, pady=35)
+        card_shell, card, corner_radius = self._create_rounded_card(
+            self.content,
+            "Join a game",
+        )
+        card_shell.pack(anchor="n", fill="x", padx=45, pady=(28, 32))
 
         self.host_var = tk.StringVar(value=LOCAL_HOST)
         self.port_var = tk.StringVar(value=str(DEFAULT_PORT))
@@ -191,10 +329,10 @@ class MafiaGUI:
                 card,
                 text=label,
                 style="Card.TLabel",
-            ).pack(anchor="w", pady=(8, 3))
+            ).pack(anchor="w", pady=(10, 4))
 
             entry = ttk.Entry(card, textvariable=variable)
-            entry.pack(fill="x")
+            entry.pack(fill="x", pady=(0, 6))
 
             if label == "Your username":
                 entry.focus_set()
@@ -203,9 +341,13 @@ class MafiaGUI:
             card,
             text="Join Lobby",
             style="Primary.TButton",
+            padding=(16, 12),
             command=self._connect,
         )
-        self.join_button.pack(anchor="e", pady=(18, 0))
+        self.join_button.pack(fill="x", pady=(18, 0))
+
+        card.update_idletasks()
+        card_shell.configure(height=card.winfo_reqheight() + 2 * corner_radius)
 
         self.root.bind("<Return>", lambda _event: self._connect())
         self.status_var.set("Enter the server address and a username to join.")
@@ -304,7 +446,10 @@ class MafiaGUI:
             font=("Arial", 11),
             borderwidth=0,
             highlightthickness=0,
-            bg="#fffdf8",
+            bg=self.colors["surface"],
+            fg=self.colors["ink"],
+            selectbackground=self.colors["selection"],
+            selectforeground=self.colors["ink"],
         )
         self.player_listbox.pack(fill="both", expand=True)
 
@@ -431,7 +576,10 @@ class MafiaGUI:
             font=("Arial", 10),
             borderwidth=0,
             highlightthickness=0,
-            bg="#fffdf8",
+            bg=self.colors["surface"],
+            fg=self.colors["ink"],
+            selectbackground=self.colors["selection"],
+            selectforeground=self.colors["ink"],
         )
         self.game_player_listbox.pack(fill="both", expand=True)
 
@@ -444,7 +592,9 @@ class MafiaGUI:
             wrap="word",
             state="disabled",
             font=("Arial", 10),
-            bg="#fffdf8",
+            bg=self.colors["surface"],
+            fg=self.colors["ink"],
+            insertbackground=self.colors["ink"],
             borderwidth=0,
         )
         self.chat_log.pack(fill="both", expand=True)
