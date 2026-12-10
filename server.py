@@ -39,6 +39,7 @@ from protocol import (
 from game_logic import (
     Game,
     GameError,
+    ROLE_REVEAL,
     NIGHT,
     DISCUSSION,
     VOTING,
@@ -569,6 +570,8 @@ def parse_args():
     parser = argparse.ArgumentParser(description="HELL WEEK game server")
     parser.add_argument("--host", default=SERVER_HOST)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    parser.add_argument("--reveal", type=float, default=10,
+                        help="seconds to read roles before night 1")
     parser.add_argument("--night", type=float, default=NIGHT_DURATION,
                         help="night phase seconds")
     parser.add_argument("--discussion", type=float,
@@ -595,6 +598,7 @@ def main():
         args.host,
         args.port,
         durations={
+            "reveal_duration": args.reveal,
             "night_duration": args.night,
             "discussion_duration": args.discussion,
             "voting_duration": args.voting,
