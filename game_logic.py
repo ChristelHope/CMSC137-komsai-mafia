@@ -36,7 +36,6 @@ CIVILIAN = "CIVILIAN"
 # ==================================================
 
 LOBBY = "LOBBY"
-ROLE_REVEAL = "ROLE_REVEAL"
 NIGHT = "NIGHT"
 DISCUSSION = "DISCUSSION"
 VOTING = "VOTING"
@@ -145,16 +144,13 @@ class Game:
         night_duration=NIGHT_DURATION,
         discussion_duration=DISCUSSION_DURATION,
         voting_duration=VOTING_DURATION,
-        reveal_duration = 0,
         rng=None,
     ):
         self.durations = {
             NIGHT: night_duration,
             DISCUSSION: discussion_duration,
             VOTING: voting_duration,
-            ROLE_REVEAL: reveal_duration,
         }
-
         self.rng = rng or random.Random()
 
         self.players = {}          # player_id -> Player (join order)
@@ -450,12 +446,7 @@ class Game:
                 "role": p.role,
             }))
         events.append(_to_all(self._player_list_message()))
-        if self.durations[ROLE_REVEAL] > 0:
-            # Give players time to read their roles first.
-            self._set_phase(ROLE_REVEAL)
-            events.append(_to_all(self._phase_message()))
-        else:
-            events += self._begin_night()
+        events += self._begin_night()
         return events
 
     def _assign_roles(self):
@@ -811,8 +802,6 @@ class Game:
 
     def on_timeout(self):
         """Called by server.py when the current phase's timer expires."""
-        if self.phase == ROLE_REVEAL:
-            return self._begin_night()
         if self.phase == NIGHT:
             return self._resolve_night()
         if self.phase == DISCUSSION:
