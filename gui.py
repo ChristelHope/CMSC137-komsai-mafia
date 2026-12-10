@@ -62,6 +62,7 @@ class MafiaGUI:
         self.phase = "LOBBY"
         self.round_number = 0
         self.alive = True
+        self.elimination_alert_shown = False
         self.pending_action = None
         self.action_targets = []
         self.action_submitted = False
@@ -99,6 +100,7 @@ class MafiaGUI:
             "accent_active": "#b93243",
             "selection": "#4b2932",
             "border": "#49373d",
+            "danger": "#ff6975",
         }
         self.root.configure(bg=self.colors["background"])
         style.configure("TFrame", background=self.colors["background"])
@@ -192,6 +194,24 @@ class MafiaGUI:
             background=self.colors["surface"],
             foreground=self.colors["ink"],
             font=("Arial", 13, "bold"),
+        )
+        style.configure(
+            "Timer.TLabel",
+            background=self.colors["background"],
+            foreground=self.colors["muted"],
+            font=("Arial", 10, "bold"),
+        )
+        style.configure(
+            "TimerDanger.TLabel",
+            background=self.colors["background"],
+            foreground=self.colors["danger"],
+            font=("Arial", 10, "bold"),
+        )
+        style.configure(
+            "Danger.TLabel",
+            background=self.colors["surface"],
+            foreground=self.colors["danger"],
+            font=("Arial", 11, "bold"),
         )
         style.configure(
             "Primary.TButton",
@@ -552,11 +572,12 @@ class MafiaGUI:
         ).pack(side="left")
 
         self.timer_var = tk.StringVar()
-        ttk.Label(
+        self.timer_label = ttk.Label(
             top,
             textvariable=self.timer_var,
-            style="CardHeading.TLabel",
-        ).pack(side="right")
+            style="Timer.TLabel",
+        )
+        self.timer_label.pack(side="right")
 
         columns = ttk.Frame(self.content)
         columns.pack(fill="both", expand=True)
@@ -597,6 +618,43 @@ class MafiaGUI:
             insertbackground=self.colors["ink"],
             borderwidth=0,
         )
+        self.chat_log.tag_configure(
+            "announcement",
+            foreground=self.colors["muted"],
+            background=self.colors["input"],
+            font=("Arial", 9, "bold"),
+            justify="center",
+            lmargin1=8,
+            lmargin2=8,
+            rmargin=8,
+            spacing1=6,
+            spacing3=6,
+        )
+        self.chat_log.tag_configure(
+            "private_notice",
+            foreground="#f0c879",
+            background="#3b3328",
+            font=("Arial", 9, "bold"),
+            justify="center",
+            lmargin1=8,
+            lmargin2=8,
+            rmargin=8,
+            spacing1=6,
+            spacing3=6,
+        )
+        self.chat_log.tag_configure(
+            "eliminated_notice",
+            foreground=self.colors["danger"],
+            background="#48242b",
+            font=("Arial", 10, "bold"),
+            justify="center",
+            lmargin1=8,
+            lmargin2=8,
+            rmargin=8,
+            spacing1=6,
+            spacing3=6,
+        )
+        self._chat_sender_styles = {}
         self.chat_log.pack(fill="both", expand=True)
 
         chat_controls = ttk.Frame(chat_card)
@@ -648,7 +706,7 @@ class MafiaGUI:
                     "but you cannot act or chat."
                 ),
                 wraplength=340,
-                style="Card.TLabel",
+                style="Danger.TLabel",
             ).pack(anchor="w")
             self._update_chat_controls()
             return
@@ -917,7 +975,7 @@ class MafiaGUI:
             else:
                 result = "is not the Unshowered Student"
 
-            self._append_chat(f"Private result: {target_name} {result}.")
+            self._append_chat(f"{target_name} {result}.", kind="private")
 
         elif message_type == "ACTION_ACK":
             self.action_submitted = True
@@ -926,21 +984,34 @@ class MafiaGUI:
 
         elif message_type == "CHAT":
             self._append_chat(
-                f"{message.get('username', 'Player')}: "
-                f"{message.get('message', '')}"
+                message.get("message", ""),
+                kind="chat",
+                sender=message.get("username", "Player"),
             )
 
         elif message_type == "ANNOUNCEMENT":
-            self._append_chat(f"— {message.get('message', '')} —")
+            self._append_chat(message.get("message", ""), kind="notice")
 
         elif message_type == "ELIMINATED":
             if message.get("player_id") == self.player_id:
                 self.alive = False
                 self.pending_action = None
                 self.status_var.set("You have been eliminated.")
+                if not self.elimination_alert_shown:
+                    self.elimination_alert_shown = True
+                    try:
+                        self.root.bell()
+                    except tk.TclError:
+                        pass
+                self._append_chat("You have been eliminated.", kind="eliminated")
                 self._render_phase_panel()
             else:
-                self._append_chat("A player has been eliminated.")
+                player = next(
+                    (p for p in self.players if p.get("id") == message.get("player_id")),
+                    None,
+                )
+                name = player.get("username", "A player") if player else "A player"
+                self._append_chat(f"{name} has been eliminated.", kind="notice")
 
         elif message_type == "GAME_OVER":
             self.phase = "GAME_OVER"
@@ -1002,13 +1073,56 @@ class MafiaGUI:
             suffix = f" ({', '.join(details)})" if details else ""
             self.game_player_listbox.insert(tk.END, name + suffix)
 
-    def _append_chat(self, text):
+    def _append_chat(self, text, kind="notice", sender=None):
         if not hasattr(self, "chat_log"):
             self.status_var.set(text)
             return
 
         self.chat_log.configure(state="normal")
-        self.chat_log.insert(tk.END, text + "\n")
+        if kind == "chat":
+            bubble_palette = (
+                ("#333842", "#9db8e8"),
+                ("#303b37", "#97cbb0"),
+                ("#3b3541", "#c2a5de"),
+                ("#3e372d", "#dcc08f"),
+            )
+            speaker = sender or "Player"
+            if speaker not in self._chat_sender_styles:
+                if speaker == self.username:
+                    background, name_color = "#4b2932", self.colors["danger"]
+                else:
+                    index = len(self._chat_sender_styles) % len(bubble_palette)
+                    background, name_color = bubble_palette[index]
+                bubble_tag = f"chat_bubble_{len(self._chat_sender_styles)}"
+                sender_tag = f"chat_sender_{len(self._chat_sender_styles)}"
+                self.chat_log.tag_configure(
+                    bubble_tag,
+                    background=background,
+                    foreground=self.colors["ink"],
+                    justify="right" if speaker == self.username else "left",
+                    lmargin1=10,
+                    lmargin2=10,
+                    rmargin=10,
+                    spacing1=4,
+                    spacing3=4,
+                )
+                self.chat_log.tag_configure(
+                    sender_tag,
+                    foreground=name_color,
+                    font=("Arial", 9, "bold"),
+                )
+                self._chat_sender_styles[speaker] = (bubble_tag, sender_tag)
+            bubble_tag, sender_tag = self._chat_sender_styles[speaker]
+            self.chat_log.insert(tk.END, f"{speaker}\n", (bubble_tag, sender_tag))
+            self.chat_log.insert(tk.END, f"{text}\n\n", (bubble_tag,))
+        else:
+            tag = {
+                "private": "private_notice",
+                "eliminated": "eliminated_notice",
+            }.get(kind, "announcement")
+            prefix = "PRIVATE  •  " if kind == "private" else "◆  "
+            self.chat_log.insert(tk.END, f"{prefix}{text}\n\n", (tag,))
+
         self.chat_log.see(tk.END)
         self.chat_log.configure(state="disabled")
 
@@ -1059,10 +1173,14 @@ class MafiaGUI:
 
         if self.deadline is None:
             self.timer_var.set("")
+            self.timer_label.configure(style="Timer.TLabel")
             return
 
         remaining = max(0, int(self.deadline - time.monotonic() + 0.99))
         self.timer_var.set(f"Time remaining: {remaining}s")
+        self.timer_label.configure(
+            style="TimerDanger.TLabel" if remaining <= 10 else "Timer.TLabel"
+        )
 
     # ==================================================
     # 9. shutdown and entry point
