@@ -386,6 +386,9 @@ class GameServer:
             return game.start_game(player_id)
 
         if message_type == "CHAT":
+            self._require_field(message, "message", "INVALID_MESSAGE", "Chat message is required.")
+            self._require_field(message, "round", "INVALID_ROUND", "Round number is required.")
+
             return game.handle_chat(
                 player_id,
                 message.get("message"),
@@ -393,6 +396,8 @@ class GameServer:
             )
 
         if message_type == "VOTE":
+            self._require_field(message, "target", "INVALID_TARGET", "Vote target is required.")
+            self._require_field(message, "round", "INVALID_ROUND", "Round number is required.")
             return game.submit_vote(
                 player_id,
                 message.get("target"),
@@ -400,6 +405,8 @@ class GameServer:
             )
 
         if message_type == "NIGHT_ACTION":
+            self._require_field(message, "target", "INVALID_TARGET", "Night action target is required.")
+            self._require_field(message, "round", "INVALID_ROUND", "Round number is required.")
             return game.submit_night_action(
                 player_id,
                 message.get("target"),
@@ -416,6 +423,11 @@ class GameServer:
             "INVALID_MESSAGE",
             f"Unsupported message type: {message_type}",
         )
+
+    @staticmethod
+    def _require_field(message, field, code, text):
+        if field not in message:
+            raise GameError(code, text)
 
     # --------------------------------------------------
     # Public broadcast and private delivery
