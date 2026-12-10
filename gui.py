@@ -69,6 +69,10 @@ class MafiaGUI:
         self.deadline = None
         self.winner = None
         self.results_players = []
+        self.restart_ready_ids = set()
+        self.restart_ready_count = 0
+        self.restart_connected_count = 0
+        self.restart_status_received = False
 
         self._build_styles()
         self._build_layout()
@@ -699,6 +703,10 @@ class MafiaGUI:
             ).pack(anchor="w", pady=(0, 12))
 
         if not self.alive:
+            if self.phase == "GAME_OVER":
+                self._render_results_panel()
+                self._update_chat_controls()
+                return
             ttk.Label(
                 self.game_panel,
                 text=(
@@ -889,6 +897,67 @@ class MafiaGUI:
                 style="Card.TLabel",
             ).pack(anchor="w")
 
+        if self.player_id == self.host_id:
+            self.restart_button = ttk.Button(
+                self.game_panel,
+                text="Restart Game",
+                style="Primary.TButton",
+                command=self._restart_game,
+            )
+            self.restart_button.pack(fill="x", pady=(18, 0))
+        else:
+            controls = ttk.Frame(self.game_panel)
+            controls.pack(fill="x", pady=(18, 0))
+            self.play_again_button = ttk.Button(
+                controls,
+                text="Play Again",
+                style="Primary.TButton",
+                command=self._ready_for_restart,
+            )
+            self.play_again_button.pack(side="left", fill="x", expand=True)
+            self.quit_button = ttk.Button(
+                controls,
+                text="Quit",
+                command=self._on_close,
+            )
+            self.quit_button.pack(side="left", padx=(8, 0))
+        self._refresh_restart_controls()
+
+    def _refresh_restart_controls(self):
+        connected_count = (
+            self.restart_connected_count
+            if self.restart_status_received
+            else sum(1 for player in self.players if player.get("connected", True))
+        )
+        am_host = self.player_id is not None and self.player_id == self.host_id
+
+        if am_host and hasattr(self, "restart_button"):
+            ready_count = self.restart_ready_count if self.restart_status_received else 1
+            if connected_count < MINIMUM_PLAYERS:
+                text = f"Need {MINIMUM_PLAYERS - connected_count} more players"
+                state = "disabled"
+            elif ready_count < connected_count:
+                text = f"Waiting for players ({ready_count}/{connected_count} ready)"
+                state = "disabled"
+            else:
+                text = "Restart Game"
+                state = "normal"
+            self.restart_button.configure(text=text, state=state)
+
+        if not am_host and hasattr(self, "play_again_button"):
+            ready = self.player_id in self.restart_ready_ids
+            self.play_again_button.configure(
+                text="Ready — waiting for host" if ready else "Play Again",
+                state="disabled" if ready else "normal",
+            )
+
+    def _ready_for_restart(self):
+        self._send({"type": "READY_FOR_RESTART"})
+        self.status_var.set("Your choice was sent to the host.")
+
+    def _restart_game(self):
+        self._send({"type": "RESTART_GAME"})
+
     # ==================================================
     # 7. server message handling
     # ==================================================
@@ -913,6 +982,7 @@ class MafiaGUI:
             self.status_var.set(f"Connected as {self.username}.")
 
         elif message_type == "PLAYER_LIST":
+            previous_host_id = self.host_id
             self.players = message.get("players", [])
             self.host_id = message.get("host_id")
 
@@ -921,13 +991,21 @@ class MafiaGUI:
                 self._update_host_controls()
             elif hasattr(self, "game_player_listbox"):
                 self._refresh_game_players()
+                if self.phase == "GAME_OVER":
+                    if self.host_id != previous_host_id:
+                        self._render_phase_panel()
+                    else:
+                        self._refresh_restart_controls()
 
         elif message_type == "ROLE":
             self.role = message.get("role")
+            self.alive = True
+            self.elimination_alert_shown = False
             self.pending_action = None
             self.action_submitted = False
             self.status_var.set("Your private role has been assigned.")
-            self._render_phase_panel()
+            if self.phase != "GAME_OVER":
+                self._render_phase_panel()
 
         elif message_type == "PHASE":
             self.phase = message.get("phase", self.phase)
@@ -992,6 +1070,13 @@ class MafiaGUI:
         elif message_type == "ANNOUNCEMENT":
             self._append_chat(message.get("message", ""), kind="notice")
 
+        elif message_type == "RESTART_STATUS":
+            self.restart_ready_ids = set(message.get("ready_player_ids", []))
+            self.restart_ready_count = message.get("ready_count", 0)
+            self.restart_connected_count = message.get("connected_count", 0)
+            self.restart_status_received = True
+            self._refresh_restart_controls()
+
         elif message_type == "ELIMINATED":
             if message.get("player_id") == self.player_id:
                 self.alive = False
@@ -1017,6 +1102,12 @@ class MafiaGUI:
             self.phase = "GAME_OVER"
             self.winner = message.get("winner")
             self.results_players = message.get("players", [])
+            self.restart_ready_ids.clear()
+            self.restart_ready_count = 1 if self.player_id == self.host_id else 0
+            self.restart_connected_count = sum(
+                1 for player in self.players if player.get("connected", True)
+            )
+            self.restart_status_received = False
             self._render_phase_panel()
             self.status_var.set("The game has ended.")
 

@@ -166,6 +166,7 @@ class Game:
         self.night_submissions = {}   # player_id -> target_id
         self._night_eligible = set()  # special roles alive at night start
         self.votes = {}               # voter_id -> target_id
+        self.restart_ready = set()    # connected non-hosts ready for another game
 
     # --------------------------------------------------
     # Queries
@@ -243,6 +244,20 @@ class Game:
                 }
                 for p in self.players.values()
             ],
+        }
+
+    def _restart_status_message(self):
+        connected = [p for p in self.players.values() if p.connected]
+        ready_ids = sorted(
+            p.player_id for p in connected
+            if p.player_id in self.restart_ready and not p.is_host
+        )
+        host_connected = any(p.is_host for p in connected)
+        return {
+            "type": "RESTART_STATUS",
+            "ready_player_ids": ready_ids,
+            "ready_count": len(ready_ids) + (1 if host_connected else 0),
+            "connected_count": len(connected),
         }
 
     def _phase_message(self):
@@ -363,8 +378,23 @@ class Game:
                 )))
             return events
 
+        if self.phase == GAME_OVER:
+            self.restart_ready.discard(player_id)
+            was_host = player.is_host
+            del self.players[player_id]
+            if was_host:
+                for current in self.players.values():
+                    current.is_host = False
+                new_host = self._assign_host()
+                if new_host is not None:
+                    self.restart_ready.discard(new_host.player_id)
+            return [
+                _to_all(self._player_list_message()),
+                _to_all(self._restart_status_message()),
+            ]
+
         # ---- Nothing to resolve -----------------------------------
-        if self.phase == GAME_OVER or not player.alive:
+        if not player.alive:
             return [_to_all(self._player_list_message())]
 
         # ---- Living player leaves mid-game ------------------------
@@ -448,6 +478,74 @@ class Game:
         events.append(_to_all(self._player_list_message()))
         events += self._begin_night()
         return events
+
+    def mark_restart_ready(self, player_id):
+        """Record a non-host player's choice to join the next game."""
+        player = self._require_player(player_id)
+        if self.phase != GAME_OVER:
+            raise GameError(
+                "GAME_NOT_OVER",
+                "You can choose to play again after the game ends.",
+            )
+        if player.is_host:
+            raise GameError(
+                "HOST_RESTARTS_GAME",
+                "The host starts the next game with the Restart Game button.",
+            )
+        if not player.connected:
+            raise GameError(
+                "PLAYER_DISCONNECTED",
+                "Reconnect before playing again.",
+            )
+
+        self.restart_ready.add(player_id)
+        return [
+            _to_all(self._restart_status_message()),
+            _to_all(_announcement(f"{player.username} is ready to play again.")),
+        ]
+
+    def restart_game(self, player_id):
+        """Start a fresh game after connected non-hosts opt in."""
+        if self.phase != GAME_OVER:
+            raise GameError("GAME_NOT_OVER", "The current game has not ended.")
+
+        player = self._require_player(player_id)
+        if not player.is_host:
+            raise GameError("NOT_HOST", "Only the host can restart the game.")
+
+        connected = [p for p in self.players.values() if p.connected]
+        if len(connected) < MIN_PLAYERS:
+            raise GameError(
+                "NOT_ENOUGH_PLAYERS",
+                f"At least {MIN_PLAYERS} players must be connected.",
+            )
+
+        not_ready = [
+            p.username for p in connected
+            if p.player_id != player_id
+            and p.player_id not in self.restart_ready
+        ]
+        if not_ready:
+            raise GameError(
+                "PLAYERS_NOT_READY",
+                "Wait for connected players to choose Play Again or Quit.",
+            )
+
+        self.players = {p.player_id: p for p in connected}
+        for current in self.players.values():
+            current.is_host = current.player_id == player_id
+            current.alive = True
+            current.role = None
+            current.elimination_reason = None
+
+        self.round = 0
+        self.winner = None
+        self.night_submissions.clear()
+        self._night_eligible.clear()
+        self.votes.clear()
+        self.restart_ready.clear()
+        self.phase = LOBBY
+        return self.start_game(player_id)
 
     def _assign_roles(self):
         """
@@ -788,12 +886,14 @@ class Game:
         self._set_phase(GAME_OVER)
         self.night_submissions = {}
         self.votes = {}
+        self.restart_ready.clear()
 
         game_over = {"type": "GAME_OVER"}
         game_over.update(self.get_results())
         return [
             _to_all(self._phase_message()),
             _to_all(game_over),
+            _to_all(self._restart_status_message()),
         ]
 
     # --------------------------------------------------

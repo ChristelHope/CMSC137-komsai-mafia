@@ -385,6 +385,13 @@ class GameServer:
             log.info("Player %s requested START_GAME", player_id)
             return game.start_game(player_id)
 
+        if message_type == "READY_FOR_RESTART":
+            return game.mark_restart_ready(player_id)
+
+        if message_type == "RESTART_GAME":
+            log.info("Player %s requested RESTART_GAME", player_id)
+            return game.restart_game(player_id)
+
         if message_type == "CHAT":
             self._require_field(message, "message", "INVALID_MESSAGE", "Chat message is required.")
             self._require_field(message, "round", "INVALID_ROUND", "Round number is required.")
