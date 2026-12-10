@@ -50,6 +50,8 @@ class MafiaGUI:
         self.root.geometry(WINDOW_SIZE)
         self.root.minsize(760, 540)
         self.root.configure(bg="#171718")
+        self.font_family = "Avenir Next"
+        self.display_font_family = "Monaco"
 
         self.client = GameClient()
 
@@ -112,11 +114,11 @@ class MafiaGUI:
             "TLabel",
             background=self.colors["background"],
             foreground=self.colors["ink"],
-            font=("Arial", 10),
+            font=(self.font_family, 10),
         )
         style.configure(
             "TButton",
-            font=("Arial", 10, "bold"),
+            font=(self.font_family, 10, "bold"),
             padding=(10, 7),
             background=self.colors["surface"],
             foreground=self.colors["ink"],
@@ -129,7 +131,7 @@ class MafiaGUI:
         )
         style.configure(
             "TEntry",
-            padding=(8, 7),
+            padding=(10, 8),
             fieldbackground=self.colors["input"],
             foreground=self.colors["ink"],
             bordercolor=self.colors["border"],
@@ -139,7 +141,7 @@ class MafiaGUI:
         )
         style.configure(
             "TCombobox",
-            padding=(8, 6),
+            padding=(10, 7),
             fieldbackground=self.colors["input"],
             foreground=self.colors["ink"],
             bordercolor=self.colors["border"],
@@ -161,15 +163,24 @@ class MafiaGUI:
         )
         style.configure(
             "Title.TLabel",
-            font=("Arial", 24, "bold"),
+            font=(self.font_family, 31, "bold"),
             background=self.colors["background"],
-            foreground=self.colors["ink"],
+            foreground=self.colors["accent"],
+            anchor="center",
+        )
+        style.configure(
+            "Eyebrow.TLabel",
+            font=(self.display_font_family, 10, "bold"),
+            background=self.colors["background"],
+            foreground=self.colors["accent"],
+            anchor="center",
         )
         style.configure(
             "Subtitle.TLabel",
-            font=("Arial", 11),
+            font=(self.font_family, 12),
             background=self.colors["background"],
             foreground=self.colors["muted"],
+            anchor="center",
         )
         style.configure(
             "Card.TFrame",
@@ -191,36 +202,36 @@ class MafiaGUI:
             "Card.TLabel",
             background=self.colors["surface"],
             foreground=self.colors["ink"],
-            font=("Arial", 10),
+            font=(self.font_family, 10),
         )
         style.configure(
             "CardHeading.TLabel",
             background=self.colors["surface"],
             foreground=self.colors["ink"],
-            font=("Arial", 13, "bold"),
+            font=(self.display_font_family, 12, "bold"),
         )
         style.configure(
             "Timer.TLabel",
             background=self.colors["background"],
             foreground=self.colors["muted"],
-            font=("Arial", 10, "bold"),
+            font=(self.font_family, 10, "bold"),
         )
         style.configure(
             "TimerDanger.TLabel",
             background=self.colors["background"],
             foreground=self.colors["danger"],
-            font=("Arial", 10, "bold"),
+            font=(self.font_family, 10, "bold"),
         )
         style.configure(
             "Danger.TLabel",
             background=self.colors["surface"],
             foreground=self.colors["danger"],
-            font=("Arial", 11, "bold"),
+            font=(self.font_family, 11, "bold"),
         )
         style.configure(
             "Primary.TButton",
-            font=("Arial", 10, "bold"),
-            padding=(12, 8),
+            font=(self.display_font_family, 10, "bold"),
+            padding=(14, 10),
             background=self.colors["accent"],
             foreground=self.colors["ink"],
             bordercolor=self.colors["accent"],
@@ -236,23 +247,25 @@ class MafiaGUI:
         )
 
     def _build_layout(self):
-        self.container = ttk.Frame(self.root, padding=22)
+        self.container = ttk.Frame(self.root, padding=24)
         self.container.pack(fill="both", expand=True)
 
         header = ttk.Frame(self.container)
-        header.pack(fill="x", pady=(0, 18))
+        header.pack(fill="x", pady=(0, 10))
 
         ttk.Label(
             header,
             text="HELL WEEK",
             style="Title.TLabel",
-        ).pack(anchor="w")
+            justify="center",
+        ).pack(fill="x")
 
         ttk.Label(
             header,
             text="Who Didn't Shower?",
             style="Subtitle.TLabel",
-        ).pack(anchor="w")
+            justify="center",
+        ).pack(fill="x")
 
         self.content = ttk.Frame(self.container)
         self.content.pack(fill="both", expand=True)
@@ -269,7 +282,7 @@ class MafiaGUI:
             widget.destroy()
 
     def _create_card(self, parent, title):
-        card = ttk.Frame(parent, padding=16, style="Card.TFrame")
+        card = ttk.Frame(parent, padding=18, style="Card.TFrame")
         ttk.Label(
             card,
             text=title,
@@ -278,7 +291,7 @@ class MafiaGUI:
         return card
 
     def _create_rounded_card(self, parent, title):
-        radius = 20
+        radius = 24
         shell = tk.Canvas(
             parent,
             bg=self.colors["background"],
@@ -287,7 +300,7 @@ class MafiaGUI:
         )
         card = ttk.Frame(
             shell,
-            padding=20,
+            padding=24,
             style="ConnectionCard.TFrame",
         )
         window_id = shell.create_window(radius, radius, window=card, anchor="nw")
@@ -322,7 +335,7 @@ class MafiaGUI:
             text=title,
             style="CardHeading.TLabel",
         ).pack(anchor="w", pady=(0, 12))
-        ttk.Frame(card, height=2, style="Accent.TFrame").pack(fill="x", pady=(0, 6))
+        ttk.Frame(card, height=3, style="Accent.TFrame").pack(fill="x", pady=(0, 8))
         return shell, card, radius
 
     # ==================================================
@@ -336,7 +349,7 @@ class MafiaGUI:
             self.content,
             "Join a game",
         )
-        card_shell.pack(anchor="n", fill="x", padx=45, pady=(28, 32))
+        card_shell.pack(anchor="n", fill="x", padx=40, pady=(8, 34))
 
         self.host_var = tk.StringVar(value=LOCAL_HOST)
         self.port_var = tk.StringVar(value=str(DEFAULT_PORT))
@@ -353,10 +366,10 @@ class MafiaGUI:
                 card,
                 text=label,
                 style="Card.TLabel",
-            ).pack(anchor="w", pady=(10, 4))
+            ).pack(anchor="w", pady=(12, 5))
 
             entry = ttk.Entry(card, textvariable=variable)
-            entry.pack(fill="x", pady=(0, 6))
+            entry.pack(fill="x", pady=(0, 8))
 
             if label == "Your username":
                 entry.focus_set()
@@ -365,7 +378,7 @@ class MafiaGUI:
             card,
             text="Join Lobby",
             style="Primary.TButton",
-            padding=(16, 12),
+            padding=(18, 13),
             command=self._connect,
         )
         self.join_button.pack(fill="x", pady=(18, 0))
@@ -467,10 +480,10 @@ class MafiaGUI:
         self.player_listbox = tk.Listbox(
             players_card,
             height=12,
-            font=("Arial", 11),
+            font=(self.font_family, 11),
             borderwidth=0,
             highlightthickness=0,
-            bg=self.colors["surface"],
+            bg=self.colors["input"],
             fg=self.colors["ink"],
             selectbackground=self.colors["selection"],
             selectforeground=self.colors["ink"],
@@ -598,7 +611,7 @@ class MafiaGUI:
         self.game_player_listbox = tk.Listbox(
             players_card,
             height=8,
-            font=("Arial", 10),
+            font=(self.font_family, 10),
             borderwidth=0,
             highlightthickness=0,
             bg=self.colors["surface"],
@@ -616,8 +629,8 @@ class MafiaGUI:
             height=9,
             wrap="word",
             state="disabled",
-            font=("Arial", 10),
-            bg=self.colors["surface"],
+            font=(self.font_family, 10),
+            bg=self.colors["input"],
             fg=self.colors["ink"],
             insertbackground=self.colors["ink"],
             borderwidth=0,
@@ -626,7 +639,7 @@ class MafiaGUI:
             "announcement",
             foreground=self.colors["muted"],
             background=self.colors["input"],
-            font=("Arial", 9, "bold"),
+            font=(self.display_font_family, 9, "bold"),
             justify="center",
             lmargin1=8,
             lmargin2=8,
@@ -638,7 +651,7 @@ class MafiaGUI:
             "private_notice",
             foreground="#f0c879",
             background="#3b3328",
-            font=("Arial", 9, "bold"),
+            font=(self.display_font_family, 9, "bold"),
             justify="center",
             lmargin1=8,
             lmargin2=8,
@@ -650,7 +663,7 @@ class MafiaGUI:
             "eliminated_notice",
             foreground=self.colors["danger"],
             background="#48242b",
-            font=("Arial", 10, "bold"),
+            font=(self.display_font_family, 10, "bold"),
             justify="center",
             lmargin1=8,
             lmargin2=8,
@@ -699,7 +712,7 @@ class MafiaGUI:
                 self.game_panel,
                 text=f"Your role: {role_name}",
                 style="Card.TLabel",
-                font=("Arial", 12, "bold"),
+                font=(self.display_font_family, 12, "bold"),
             ).pack(anchor="w", pady=(0, 12))
 
         if not self.alive:
@@ -877,7 +890,7 @@ class MafiaGUI:
             self.game_panel,
             text=title,
             style="Card.TLabel",
-            font=("Arial", 14, "bold"),
+            font=(self.display_font_family, 13, "bold"),
         ).pack(anchor="w", pady=(0, 10))
 
         for player in self.results_players:
@@ -1180,7 +1193,7 @@ class MafiaGUI:
             speaker = sender or "Player"
             if speaker not in self._chat_sender_styles:
                 if speaker == self.username:
-                    background, name_color = "#4b2932", self.colors["danger"]
+                    background, name_color = self.colors["selection"], self.colors["danger"]
                 else:
                     index = len(self._chat_sender_styles) % len(bubble_palette)
                     background, name_color = bubble_palette[index]
@@ -1200,7 +1213,7 @@ class MafiaGUI:
                 self.chat_log.tag_configure(
                     sender_tag,
                     foreground=name_color,
-                    font=("Arial", 9, "bold"),
+                    font=(self.display_font_family, 9, "bold"),
                 )
                 self._chat_sender_styles[speaker] = (bubble_tag, sender_tag)
             bubble_tag, sender_tag = self._chat_sender_styles[speaker]
