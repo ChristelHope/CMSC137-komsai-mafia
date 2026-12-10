@@ -195,7 +195,7 @@ class Game:
         return player
     
     
-    def _require_round(self, round_number):                 # validates round number and 
+    def _require_round(self, round_number):                 # validates round number
         if (
             isinstance(round_number, bool)
             or not isinstance(round_number, int)
@@ -223,17 +223,6 @@ class Game:
         if not allow_self and target_player.player_id == player_id:
             raise GameError("INVALID_TARGET", "You cannot target yourself.")
         return target_player
-
-    def _validate_round(self, round_number):
-        """Reject invalid or outdated round numbers."""
-        if (
-            isinstance(round_number, bool)
-            or not isinstance(round_number, int)
-            or round_number != self.round
-        ):
-            raise GameError(
-                "INVALID_ROUND", "Round number does not match the current round."
-            )
 
     # --------------------------------------------------
     # Message builders
@@ -389,10 +378,39 @@ class Game:
         if winner:
             return events + self._end_game(winner)
 
+        events += self._discard_pending(player_id)
+
         if self.phase == NIGHT and self._night_complete():
             events += self._resolve_night()
         elif self.phase == VOTING and self._voting_complete():
             events += self._resolve_voting()
+        return events
+
+    
+    def _discard_pending(self, gone_id):
+        """
+        Drop the actions and votes made by or targeting a player who
+        left, and let the affected players choose again.
+        """
+        events = []
+        self.night_submissions.pop(gone_id, None)
+        self.votes.pop(gone_id, None)
+
+        for actor_id, target_id in list(self.night_submissions.items()):
+            actor = self.players[actor_id]
+            # An investigation result is already delivered, so it stands.
+            if target_id == gone_id and actor.role != HYGIENE_INSPECTOR:
+                del self.night_submissions[actor_id]
+                events.append(_to_player(actor_id, self._prompt_message(actor)))
+
+        for voter_id, target_id in list(self.votes.items()):
+            if target_id == gone_id:
+                del self.votes[voter_id]
+                events.append(_to_player(voter_id, {
+                    "type": "ERROR",
+                    "code": "INVALID_TARGET",
+                    "message": "Your chosen player left. Please vote again.",
+                }))
         return events
 
     # --------------------------------------------------
@@ -453,7 +471,6 @@ class Game:
         self.round += 1
         self._set_phase(NIGHT)
         self.night_submissions = {}
-        self.votes = {}
         self._night_eligible = {
             p.player_id for p in self.living_players()
             if p.role in ROLE_ACTIONS
@@ -693,7 +710,15 @@ class Game:
                 text = None  # filled in after the elimination below
 
         events = []
-        if eliminated is not None:
+        top = max(tally.values(), default=0)
+        leaders = [pid for pid, count in tally.items() if count == top]
+
+        if not leaders:
+            text = "No valid votes were cast. Nobody was eliminated."
+        elif len(leaders) > 1:
+            text = "The vote ended in a tie. Nobody was eliminated."
+        else:
+            eliminated = self.players[leaders[0]]
             events += self._eliminate(eliminated, REASON_VOTED_OUT)
             text = (
                 f"{eliminated.username} was voted out "
@@ -717,19 +742,6 @@ class Game:
         """Mark a player eliminated and discard affected actions and votes."""
         player.alive = False
         player.elimination_reason = reason
-        # Discard actions made by or targeting the eliminated player.
-        self.night_submissions.pop(player.player_id, None)
-        self.votes.pop(player.player_id, None)
-        self.night_submissions = {
-            actor_id: target_id
-            for actor_id, target_id in self.night_submissions.items()
-            if target_id != player.player_id
-        }
-        self.votes = {
-            voter_id: target_id
-            for voter_id, target_id in self.votes.items()
-            if target_id != player.player_id
-        }
         return [_to_all({
             "type": "ELIMINATED",
             "player_id": player.player_id,
