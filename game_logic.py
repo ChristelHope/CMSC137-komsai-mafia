@@ -46,7 +46,7 @@ GAME_OVER = "GAME_OVER"
 # 3. DEFAULT PHASE DURATIONS (SECONDS)
 # ==================================================
 
-NIGHT_DURATION = 30
+NIGHT_DURATION = 20
 DISCUSSION_DURATION = 60
 VOTING_DURATION = 30
 
@@ -101,14 +101,15 @@ class GameError(Exception):
         self.message = message
 
 
+# sends a message to all players
 def _to_all(message):
     return (BROADCAST, message)
 
-
+# sends a message to one player
 def _to_player(player_id, message):
     return (player_id, message)
 
-
+# sends a text announcement to players  
 def _announcement(text, **extra):
     message = {"type": "ANNOUNCEMENT", "message": text}
     message.update(extra)
@@ -116,7 +117,7 @@ def _announcement(text, **extra):
 
 
 # ==================================================
-# 6. PLAYER STATE
+# 6. PLAYER STATE = defines player data structure and attributes
 # ==================================================
 
 @dataclass
@@ -154,12 +155,13 @@ class Game:
         self.rng = rng or random.Random()
 
         self.players = {}          # player_id -> Player (join order)
-        self._next_player_id = 1
+        self._next_player_id = 1   # first joined player assigned to ID 1
 
         self.phase = LOBBY
         self.round = 0
-        # Increases on every phase change. server.py uses it to ignore
-        # stale phase timers.
+        
+        # Increases on every phase change.
+        # server.py uses it to ignore old phase timers.
         self.phase_id = 0
         self.winner = None
 
@@ -169,18 +171,19 @@ class Game:
         self.restart_ready = set()    # connected non-hosts ready for another game
 
     # --------------------------------------------------
-    # Queries
+    # Queries; player lookups; internal validation
     # --------------------------------------------------
 
     def phase_duration(self):
-        """Duration in seconds of the current phase (0 = untimed)."""
+        """Duration in seconds of the current phase."""
         return self.durations.get(self.phase, 0)
 
     def living_players(self):
+        """Players who are alive in the current game."""
         return [p for p in self.players.values() if p.alive]
 
     def get_player(self, player_id):
-        """Look up a player by ID, returning None if absent."""
+        """Get a player by ID, returning None if absent."""
         return self.players.get(player_id)
 
     def find_player(self, player_id):
@@ -189,14 +192,18 @@ class Game:
             return None
         return self.players.get(player_id)
 
+    
+
     def _require_player(self, player_id):
+        """Player lookup and validation."""
         player = self.players.get(player_id)
         if player is None:
             raise GameError("UNKNOWN_PLAYER", "You are not registered.")
         return player
     
     
-    def _require_round(self, round_number):                 # validates round number
+    def _require_round(self, round_number):     
+        """Round validation."""          
         if (
             isinstance(round_number, bool)
             or not isinstance(round_number, int)
@@ -205,6 +212,7 @@ class Game:
             raise GameError("INVALID_ROUND", "Round number does not match the current round.")
 
     def _require_alive(self, player, action):
+        """Player state validation"""
         if not player.alive:
             raise GameError(
                 "PLAYER_ELIMINATED",
@@ -230,6 +238,7 @@ class Game:
     # --------------------------------------------------
 
     def _player_list_message(self):
+        """Build player list message with host and connected count."""
         host = next((p for p in self.players.values() if p.is_host), None)
         return {
             "type": "PLAYER_LIST",
@@ -247,6 +256,7 @@ class Game:
         }
 
     def _restart_status_message(self):
+        """Build a message with the number of connected players ready to restart."""
         connected = [p for p in self.players.values() if p.connected]
         ready_ids = sorted(
             p.player_id for p in connected
@@ -261,6 +271,7 @@ class Game:
         }
 
     def _phase_message(self):
+        """Build a message with the current phase, round, and duration."""
         return {
             "type": "PHASE",
             "phase": self.phase,
@@ -277,6 +288,7 @@ class Game:
     # Lobby: registration, host, disconnections
     # --------------------------------------------------
 
+    # Validate and clean a username string.  
     @staticmethod
     def _clean_username(username):
         if not isinstance(username, str):
@@ -307,12 +319,14 @@ class Game:
             final_results = {"type": "GAME_OVER"}
             final_results.update(self.get_results())
 
+        # Rejects joining during active game 
         if self.phase not in (LOBBY, GAME_OVER):
             raise GameError(
                 "GAME_ALREADY_STARTED",
                 "A game is already in progress. Please try again later.",
             )
 
+        # Remove disconnected players from previous game
         if self.phase == GAME_OVER:
             self.players = {
                 pid: p for pid, p in self.players.items() if p.connected
@@ -332,11 +346,15 @@ class Game:
                 "USERNAME_TAKEN", f"The username '{name}' is already taken."
             )
 
+
+        # Create a new player and assign host if needed
         player = Player(
             player_id=f"p{self._next_player_id}",
             username=name,
             is_host=not any(p.is_host for p in self.players.values()),
         )
+
+        # Increment next player ID and add to payer dictionary
         self._next_player_id += 1
         self.players[player.player_id] = player
 
@@ -348,13 +366,19 @@ class Game:
             _to_all(self._player_list_message()),
             _to_all(_announcement(f"{player.username} joined the lobby.")),
         ]
+
+        # Tell everyone it is still the lobby/phase status
         if self.phase == LOBBY:
             events.insert(1, _to_all(self._phase_message()))
+
+        # If the game is over, send the final results and update restart status
         else:
             events.extend([
                 _to_player(player.player_id, self._phase_message()),
                 _to_player(player.player_id, final_results),
             ])
+
+            # If the new player is not the host, add them to the restart_ready set
             if not player.is_host:
                 self.restart_ready.add(player.player_id)
             events.append(_to_all(self._restart_status_message()))
@@ -398,6 +422,7 @@ class Game:
                 )))
             return events
 
+        # ---- Game over -------------------------------------------
         if self.phase == GAME_OVER:
             self.restart_ready.discard(player_id)
             was_host = player.is_host
@@ -424,12 +449,15 @@ class Game:
         )))
         events.append(_to_all(self._player_list_message()))
 
+        # Checks whether disconnection can cause either team to win
         winner = self._check_winner()
         if winner:
             return events + self._end_game(winner)
 
+        # Discard action made by disconnected player
         events += self._discard_pending(player_id)
 
+        # Resolve phase immediately
         if self.phase == NIGHT and self._night_complete():
             events += self._resolve_night()
         elif self.phase == VOTING and self._voting_complete():
@@ -443,11 +471,15 @@ class Game:
         left, and let the affected players choose again.
         """
         events = []
+
+        # Remove disconnected player's own night action and daytime vote
         self.night_submissions.pop(gone_id, None)
         self.votes.pop(gone_id, None)
 
+        # Checks remaining night actions
         for actor_id, target_id in list(self.night_submissions.items()):
             actor = self.players[actor_id]
+
             # An investigation result is already delivered, so it stands.
             if target_id == gone_id and actor.role != HYGIENE_INSPECTOR:
                 del self.night_submissions[actor_id]
@@ -475,11 +507,15 @@ class Game:
         if self.phase == GAME_OVER:
             return self.restart_game(player_id)
 
+
+        # Reject starting if the game is in progress
         if self.phase != LOBBY:
             raise GameError(
                 "GAME_ALREADY_STARTED",
                 "The game has already started.",
             )
+
+        # Who can start the game and checks for valid player count
         if not player.is_host:
             raise GameError("NOT_HOST", "Only the host can start the game.")
         if len(self.players) < MIN_PLAYERS:
@@ -494,18 +530,26 @@ class Game:
         events = [_to_all(_announcement(
             "The game has started! Roles have been assigned privately."
         ))]
+
+        # Send each player their private role
         for p in self.players.values():
             events.append(_to_player(p.player_id, {
                 "type": "ROLE",
                 "role": p.role,
             }))
+
+        # Broadcast playerlist
         events.append(_to_all(self._player_list_message()))
         events += self._begin_night()
         return events
 
+
+
     def mark_restart_ready(self, player_id):
         """Record a non-host player's choice to join the next game."""
         player = self._require_player(player_id)
+
+
         if self.phase != GAME_OVER:
             raise GameError(
                 "GAME_NOT_OVER",
@@ -522,11 +566,13 @@ class Game:
                 "Reconnect before playing again.",
             )
 
+        # Records player that are ready to restart
         self.restart_ready.add(player_id)
         return [
             _to_all(self._restart_status_message()),
             _to_all(_announcement(f"{player.username} is ready to play again.")),
         ]
+
 
     def restart_game(self, player_id):
         """Start a fresh game after connected non-hosts opt in."""
@@ -544,6 +590,7 @@ class Game:
                 f"At least {MIN_PLAYERS} players must be connected.",
             )
 
+        # List of players that are not ready to restart
         not_ready = [
             p.username for p in connected
             if p.player_id != player_id
@@ -555,6 +602,8 @@ class Game:
                 "Wait for connected players to choose Play Again or Quit.",
             )
 
+
+        # Resets the game (everythiing from the states, list of players, etc.) ebfore restarting
         self.players = {p.player_id: p for p in connected}
         for current in self.players.values():
             current.is_host = current.player_id == player_id
@@ -593,6 +642,8 @@ class Game:
         self.round += 1
         self._set_phase(NIGHT)
         self.night_submissions = {}
+
+        # Set of players who have an action role
         self._night_eligible = {
             p.player_id for p in self.living_players()
             if p.role in ROLE_ACTIONS
@@ -605,11 +656,14 @@ class Game:
             ))
         return events
 
+
+    
     def _prompt_message(self, player):
         """Build a private action prompt with valid living targets."""
         action = ROLE_ACTIONS[player.role]
         targets = [
             p.player_id for p in self.living_players()
+
             # Only the Safe Guard may target themselves.
             if action == ACTION_PROTECT or p.player_id != player.player_id
         ]
@@ -712,6 +766,7 @@ class Game:
         events.append(_to_all(self._player_list_message()))
         events.append(_to_all(_announcement(outcome)))
 
+        # Check if the applied infection caused a team to win
         winner = self._check_winner()
         if winner:
             return events + self._end_game(winner)

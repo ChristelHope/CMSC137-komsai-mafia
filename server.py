@@ -51,10 +51,12 @@ log = logging.getLogger("server")
 
 # Seconds a new connection has to send its JOIN message.
 JOIN_TIMEOUT = 10
+
 # How often the accept loop wakes up to check for shutdown. (Needed so
 # Ctrl+C works on Windows, where a blocking accept() ignores it.)
 ACCEPT_TIMEOUT = 0.25
 LISTEN_BACKLOG = 16
+
 # If a client falls this many messages behind, it is dropped.
 MAX_OUTBOX = 500
 
@@ -63,7 +65,7 @@ def make_error(code, message):
     return {"type": "ERROR", "code": code, "message": message}
 
 def get_local_ip():
-    """Best-effort LAN address, shown so players know what to type."""
+    """Finds server computer's IP, localhost as fallback"""
     try:
         probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
@@ -89,6 +91,7 @@ class ClientConnection:
     interleaved and never block the game lock.
     """
 
+    # Stores the socket, address, player ID, and outgoing-message queue (sets up the connection)
     def __init__(self, sock, addr):
         self.sock = sock
         self.addr = addr
@@ -104,20 +107,25 @@ class ClientConnection:
 
     @property
     def label(self):
-        return f"{self.addr[0]}:{self.addr[1]}"
+        return f"{self.addr[0]}:{self.addr[1]}"             # contains client IP address and port
 
     def send(self, message):
         """Queue a message dict. Returns False if it could not be queued."""
+
+        # If connection is shutting down or already closed, return false
         with self._state_lock:
             if self._closing or self._closed:
                 return False
 
+        
+        # Converts message dictionary into network-ready bytes
         try:
             data = encode_message(message)
         except ProtocolError as error:
             log.error("Could not encode %s: %s", message.get("type"), error)
             return False
 
+        # Adds encoded data to outbox; If full, close connection and returnn False
         try:
             self.outbox.put_nowait(data)
             return True
@@ -126,6 +134,7 @@ class ClientConnection:
             self.force_close()
             return False
 
+    # When the connection should end normally
     def close_after_flush(self):
         """Send everything already queued, then close the socket."""
         with self._state_lock:
@@ -137,6 +146,7 @@ class ClientConnection:
         except queue.Full:
             self.force_close()
 
+    # Connection is broken, needs an emergency stop
     def force_close(self):
         """Close immediately (unsent messages are discarded)."""
         with self._state_lock:
@@ -147,9 +157,12 @@ class ClientConnection:
         except queue.Full:
             pass
 
+    # Let serverwait briefly for worker to finish
     def join(self, timeout):
         self.writer.join(timeout)
 
+
+    # The worker that sends outgoing messages one by one
     def _write_loop(self):
         try:
             while True:
@@ -162,6 +175,7 @@ class ClientConnection:
         finally:
             self._close_socket()
 
+    # Close client connection
     def _close_socket(self):
         with self._state_lock:
             if self._closed:
@@ -183,6 +197,7 @@ class ClientConnection:
 
 class GameServer:
 
+     # Initializes everything before starting server
     def __init__(self, host=SERVER_HOST, port=DEFAULT_PORT, durations=None):
         self.host = host
         self.port = port
@@ -215,6 +230,8 @@ class GameServer:
         if os.name != "nt":
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 
+
+        # Accept incoming conections
         try:
             sock.bind((self.host, self.port))
             sock.listen(LISTEN_BACKLOG)
@@ -237,6 +254,7 @@ class GameServer:
     # Accept clients, one thread each
     # --------------------------------------------------
 
+    # Continuously wait for players to connect while server is running
     def _accept_loop(self):
         while self.running.is_set():
             try:
@@ -252,8 +270,9 @@ class GameServer:
                 daemon=True,
             ).start()
 
+
+    # Accept each new client and handle it in its own thread.
     def _handle_client(self, client_socket, addr):
-        """Reader thread for one client (lives as long as the connection)."""
         conn = ClientConnection(client_socket, addr)
         with self.lock:
             self.connections.add(conn)
@@ -270,7 +289,9 @@ class GameServer:
         finally:
             self._drop_client(conn)
 
+    # Continuously receivers messages from client
     def _receive_loop(self, conn):
+
         # Every connection needs its own MessageBuffer (see protocol.py).
         buffer = MessageBuffer()
 
@@ -313,8 +334,8 @@ class GameServer:
     # Registration and lobby limits
     # --------------------------------------------------
 
+    # Handles a client joining the game
     def _register(self, conn, message):
-        """Handle JOIN. Returns False if the connection must be closed."""
         with self.lock:
             try:
                 player, events = self.game.add_player(
