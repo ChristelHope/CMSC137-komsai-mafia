@@ -20,7 +20,13 @@ import queue
 import threading
 import time
 import tkinter as tk
+from pathlib import Path
 from tkinter import messagebox, ttk
+
+try:
+    import pygame
+except ImportError:
+    pygame = None
 
 from client import GameClient
 from protocol import DEFAULT_PORT, LOCAL_HOST
@@ -55,6 +61,27 @@ class MafiaGUI:
 
         self.client = GameClient()
 
+        self._audio_dir = Path(__file__).resolve().parent
+        self._timer_audio_path = self._audio_dir / "timer.mp3"
+        self._music_audio_path = self._audio_dir / "bg_music.mp3"
+        self._audio_available = False
+        self._timer_sound = None
+        self._timer_audio_channel = None
+        self._timer_audio_active = False
+        self._timer_audio_after_id = None
+        self._timer_warning_played = False
+        if pygame is not None:
+            try:
+                pygame.mixer.init()
+                self._audio_available = True
+                if self._timer_audio_path.is_file():
+                    self._timer_sound = pygame.mixer.Sound(
+                        str(self._timer_audio_path)
+                    )
+                    self._timer_sound.set_volume(0.75)
+            except pygame.error:
+                pass
+
         # track state received from the server
         self.player_id = None
         self.username = ""
@@ -62,6 +89,7 @@ class MafiaGUI:
         self.host_id = None
         self.role = None
         self.phase = "LOBBY"
+        self._ensure_background_music()
         self.round_number = 0
         self.alive = True
         self.elimination_alert_shown = False
@@ -984,6 +1012,7 @@ class MafiaGUI:
             pass
 
         self._update_timer()
+        self._ensure_background_music()
         self.root.after(100, self._poll_server_messages)
 
     def _handle_server_message(self, message):
@@ -1023,6 +1052,9 @@ class MafiaGUI:
         elif message_type == "PHASE":
             self.phase = message.get("phase", self.phase)
             self.round_number = message.get("round", self.round_number)
+            self._timer_warning_played = False
+
+            self._ensure_background_music()
 
             duration = message.get("duration")
             self.deadline = (
@@ -1133,6 +1165,7 @@ class MafiaGUI:
             self.status_var.set(message.get("message", "Connection error."))
 
         elif message_type == "LOCAL_DISCONNECTED":
+            self._stop_all_audio()
             self.status_var.set("Disconnected from the server.")
             
             # join was rejected: allow another try
@@ -1290,11 +1323,85 @@ class MafiaGUI:
             style="TimerDanger.TLabel" if remaining <= 10 else "Timer.TLabel"
         )
 
+        if remaining <= 10 and not self._timer_warning_played:
+            self._timer_warning_played = True
+            self._play_timer_audio()
+
+    def _play_timer_audio(self):
+        self._stop_timer_audio()
+        if not self._audio_available or self._timer_sound is None:
+            return
+
+        try:
+            self._timer_audio_channel = self._timer_sound.play()
+            self._timer_audio_active = True
+            self._timer_audio_after_id = self.root.after(
+                int(self._timer_sound.get_length() * 1000) + 250,
+                self._finish_timer_audio,
+            )
+        except pygame.error:
+            self._timer_audio_active = False
+
+    def _stop_timer_audio(self):
+        if self._timer_audio_after_id is not None:
+            try:
+                self.root.after_cancel(self._timer_audio_after_id)
+            except tk.TclError:
+                pass
+            self._timer_audio_after_id = None
+
+        if self._timer_audio_active and self._audio_available:
+            if self._timer_audio_channel is not None:
+                self._timer_audio_channel.stop()
+                self._timer_audio_channel = None
+            self._timer_audio_active = False
+
+    def _finish_timer_audio(self):
+        self._timer_audio_after_id = None
+        if not self._timer_audio_active:
+            return
+        self._timer_audio_channel = None
+        self._timer_audio_active = False
+
+    def _ensure_background_music(self):
+        if (
+            not self._audio_available
+            or not self._music_audio_path.is_file()
+            or pygame.mixer.music.get_busy()
+        ):
+            return
+
+        try:
+            pygame.mixer.music.load(str(self._music_audio_path))
+            pygame.mixer.music.set_volume(0.30)
+            pygame.mixer.music.play(-1)
+        except pygame.error:
+            pass
+
+    def _stop_background_music(self):
+        if self._audio_available and not self._timer_audio_active:
+            pygame.mixer.music.stop()
+
+    def _stop_all_audio(self):
+        if self._timer_audio_after_id is not None:
+            try:
+                self.root.after_cancel(self._timer_audio_after_id)
+            except tk.TclError:
+                pass
+            self._timer_audio_after_id = None
+        if self._audio_available:
+            pygame.mixer.music.stop()
+        if self._timer_audio_channel is not None:
+            self._timer_audio_channel.stop()
+            self._timer_audio_channel = None
+        self._timer_audio_active = False
+
     # ==================================================
     # 9. shutdown and entry point
     # ==================================================
 
     def _on_close(self):
+        self._stop_all_audio()
         try:
             self.client.disconnect()
         except Exception:
