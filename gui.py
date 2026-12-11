@@ -41,6 +41,7 @@ WINDOW_SIZE = "900x650"
 MINIMUM_PLAYERS = 5
 MAXIMUM_PLAYERS = 10
 CHAT_MAX_LENGTH = 300
+ROLE_DISPLAY_NAMES = {"UNSHOWERED": "'Di Na Ligo"}
 
 
 # ==================================================
@@ -735,7 +736,9 @@ class MafiaGUI:
             )
 
         if self.role:
-            role_name = self.role.replace("_", " ").title()
+            role_name = ROLE_DISPLAY_NAMES.get(
+                self.role, self.role.replace("_", " ").title()
+            )
             ttk.Label(
                 self.game_panel,
                 text=f"Your role: {role_name}",
@@ -765,7 +768,7 @@ class MafiaGUI:
         elif self.phase == "DISCUSSION":
             ttk.Label(
                 self.game_panel,
-                text="Discuss who you think is the Unshowered Student.",
+                text="Discuss who you think is 'Di Na Ligo.",
                 wraplength=340,
                 style="Card.TLabel",
             ).pack(anchor="w")
@@ -922,7 +925,10 @@ class MafiaGUI:
         ).pack(anchor="w", pady=(0, 10))
 
         for player in self.results_players:
-            role = player.get("role", "Unknown").replace("_", " ").title()
+            player_role = player.get("role", "Unknown")
+            role = ROLE_DISPLAY_NAMES.get(
+                player_role, player_role.replace("_", " ").title()
+            )
             state = "alive" if player.get("alive") else "eliminated"
             ttk.Label(
                 self.game_panel,
@@ -1094,9 +1100,9 @@ class MafiaGUI:
             target_name = target.get("username", target_id) if target else target_id
 
             if message.get("is_unshowered"):
-                result = "is the Unshowered Student"
+                result = "is 'Di Na Ligo"
             else:
-                result = "is not the Unshowered Student"
+                result = "is not 'Di Na Ligo"
 
             self._append_chat(f"{target_name} {result}.", kind="private")
 
